@@ -3,12 +3,24 @@
   "functions": {
     "api/index.py": {
       "memory": 1024,
-      "maxDuration": 30
+      "maxDuration": 30,
+      "includeFiles": [
+        "panel/**"
+      ]
     }
   },
   "rewrites": [
-    { "source": "/", "destination": "/panel/index.html" },
-    { "source": "/panel", "destination": "/panel/index.html" },
-    { "source": "/api", "destination": "/api/index" }
+    {
+      "source": "/",
+      "destination": "/api/index?panel=1"
+    },
+    {
+      "source": "/panel",
+      "destination": "/api/index?panel=1"
+    },
+    {
+      "source": "/api",
+      "destination": "/api/index"
+    }
   ]
 }

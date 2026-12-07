@@ -1761,6 +1761,25 @@ def process_update(upd):
 # HTTP handler (Vercel / any WSGI-less host)
 # --------------------------------------------------------------------------
 
+_PANEL_CACHE = {"html": ""}
+
+
+def panel_html():
+    """Panel ko function se serve karo, taake static routing ki zaroorat na pade."""
+    if _PANEL_CACHE["html"]:
+        return _PANEL_CACHE["html"]
+    here = os.path.dirname(os.path.abspath(__file__))
+    for rel in ("../panel/index.html", "panel/index.html"):
+        path = os.path.normpath(os.path.join(here, rel))
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                _PANEL_CACHE["html"] = fh.read()
+                return _PANEL_CACHE["html"]
+        except Exception:
+            continue
+    return ""
+
+
 class handler(BaseHTTPRequestHandler):
     server_version = "CodexKeySystem/" + APP_VERSION
 
@@ -1779,6 +1798,11 @@ class handler(BaseHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            if "panel" in q or parsed.path in ("/", "/panel", "/panel/", "/panel/index.html", "/index.html"):
+                page = panel_html()
+                if page:
+                    self._send(200, page, "text/html")
+                    return
             if "config" in q or parsed.path.rstrip("/").endswith("/config"):
                 app = clean_app((q.get("app") or [DEFAULT_APP])[0])
                 self._send(200, json.dumps(api_config(app), ensure_ascii=False))
