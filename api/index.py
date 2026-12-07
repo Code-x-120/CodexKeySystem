@@ -96,7 +96,7 @@ FIREBASE_SECRET = env("FIREBASE_SECRET")
 SUPPORT_URL = env("SUPPORT_URL", "https://t.me/CodexControl")
 LOGO_URL = env("LOGO_URL", "https://files.catbox.moe/g7su2i.png")
 IMAGE_URL = env("IMAGE_URL", "https://files.catbox.moe/g7su2i.png")
-KEY_SECRET = env("KEY_SECRET", "CODEX-KEY-SYSTEM-2026")
+KEY_SECRET = env("KEY_SECRET", "CODEX-KEY-SYSTEM-2027")
 WEBHOOK_SECRET = env("WEBHOOK_SECRET")
 TG = "https://api.telegram.org/bot" + BOT_TOKEN
 

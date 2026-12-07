@@ -14,7 +14,7 @@ Zaroori:
 - dex/classes_verify.dex ko next free classesN.dex banao.
 - assets/codex_verify.json ko APK ke assets/ folder me rakho.
 - codex_verify.json ka key_secret wahi rakho jo bot ke KEY_SECRET me hai
-  (default: CODEX-KEY-SYSTEM-2026).
+  (default: CODEX-KEY-SYSTEM-2027).
 - host_url wahi Vercel domain ho jahan api/index.py deploy hua hai.
 
 Verify app har check pe host se state leta hai:

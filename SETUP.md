@@ -14,7 +14,7 @@ BOT_TOKEN=...
 ADMIN_IDS=...
 FIREBASE_URL=https://...firebaseio.com
 SUPPORT_URL=https://t.me/...
-KEY_SECRET=CODEX-KEY-SYSTEM-2026
+KEY_SECRET=CODEX-KEY-SYSTEM-2027
 WEBHOOK_SECRET=...        # optional, recommended
 ```
 
@@ -78,7 +78,7 @@ https://your-project-default-rtdb.firebaseio.com
 {
   "admin_url": "https://t.me/YourUsername",
   "host_url": "https://your-host.vercel.app",
-  "key_secret": "CODEX-KEY-SYSTEM-2026",
+  "key_secret": "CODEX-KEY-SYSTEM-2027",
   "logo_url": "https://files.catbox.moe/g7su2i.png",
   "valid_hours": 48
 }
