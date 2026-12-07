@@ -513,7 +513,8 @@ def is_blocked(did):
     did = clean_id(did)
     if not did:
         return False
-    return bool(fb_get("codex/blocks/" + did, None))
+    data = fb_get("codex/blocks", {}) or {}
+    return did in data
 
 
 def block_device(did, reason="blocked by admin"):
@@ -727,6 +728,8 @@ def log_event(kind, **fields):
 # --------------------------------------------------------------------------
 
 def api_config(app):
+    app = clean_app(app)
+    fb_prefetch(["codex/apps/" + DEFAULT_APP, "codex/apps/" + app, "codex/meta"])
     cfg = get_config(app)
     cfg["server_time"] = now_ms()
     cfg["app"] = clean_app(app)
@@ -740,6 +743,8 @@ def api_state(query):
     battery = as_int((query.get("battery") or ["-1"])[0], -1)
     status = (query.get("status") or ["PENDING"])[0].upper()
     app = clean_app((query.get("app") or [DEFAULT_APP])[0])
+    if did:
+        fb_prefetch(["codex/blocks", "codex/licenses", "codex/devices/" + did, "codex/meta"])
     meta = meta_get()
     lines = ["VALID_DAYS=%d" % meta["validDays"], "VALID_HOURS=%d" % meta["validHours"]]
     if not did:
