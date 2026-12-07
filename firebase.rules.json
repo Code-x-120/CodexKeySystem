@@ -1,0 +1,27 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "codex": {
+      ".read": true,
+      ".write": true,
+      "events": {
+        ".read": true,
+        ".write": true,
+        "$event": {
+          ".validate": "newData.hasChildren(['at', 'kind'])"
+        }
+      },
+      "licenses": {
+        "$key": {
+          ".validate": "newData.hasChildren(['enabled', 'maxDevices'])"
+        }
+      },
+      "devices": {
+        "$did": {
+          ".validate": "newData.hasChildren(['id'])"
+        }
+      }
+    }
+  }
+}

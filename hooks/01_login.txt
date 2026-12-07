@@ -1,0 +1,20 @@
+CODEX LOGIN MODULE — HOOK
+=========================
+
+Launcher Activity ke onCreate() me super.onCreate(...) ke BAAD ye line lagao:
+
+    invoke-static {p0}, Lcom/codex/key/CodexLogin;->start(Landroid/app/Activity;)V
+
+Custom Firebase URL (asset ke bajaye):
+
+    const-string v0, "https://your-project-default-rtdb.firebaseio.com"
+    invoke-static {p0, v0}, Lcom/codex/key/CodexLogin;->start(Landroid/app/Activity;Ljava/lang/String;)V
+
+Zaroori:
+- dex/classes_login.dex ko APK me next free classesN.dex banao.
+- assets/codex_firebase_url.txt ko APK ke assets/ folder me rakho.
+- Firebase URL sirf base URL ho: https://....firebaseio.com
+  Uske aage /codex/licenses ya .json kabhi na lagao.
+
+Key shape: CDX-XXXXXXXX-XXXXXXXXXXXX
+Ek key = ek device (maxDevices = 1, login khud enforce karta hai).

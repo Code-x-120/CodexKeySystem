@@ -1,0 +1,3 @@
+# CODEX KEY SYSTEM — Python standard library only.
+# Koi external package nahi chahiye. Vercel ke @vercel/python runtime ke liye
+# ye file khali bhi chal jati hai, sirf documentation ke liye rakhi hai.

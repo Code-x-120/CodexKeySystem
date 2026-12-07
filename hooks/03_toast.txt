@@ -1,0 +1,32 @@
+CODEX TOAST / DIALOG MODULE — HOOK
+==================================
+
+Launcher Activity ke onCreate() me:
+
+[1] Default host (codex-control.vercel.app) — 1 line:
+
+    invoke-static {p0}, Lcom/codex/key/CodexToast;->init(Landroid/content/Context;)V
+
+[2] Apna host / per-app config — 2 lines:
+
+    const-string v0, "https://your-host.vercel.app/api/index?config"
+    invoke-static {p0, v0}, Lcom/codex/key/CodexToast;->init(Landroid/content/Context;Ljava/lang/String;)V
+
+Per-app control (ek hi host, har app ka alag dialog):
+
+    const-string v0, "https://your-host.vercel.app/api/index?config&app=myapp"
+    invoke-static {p0, v0}, Lcom/codex/key/CodexToast;->init(Landroid/content/Context;Ljava/lang/String;)V
+
+Zaroori:
+- dex/classes_toast.dex ko next free classesN.dex banao.
+- App har 20 second me config dobara leta hai, is liye bot se change
+  karne ke baad 20-30 second ruko.
+
+Force update ka matlab:
+- force_update = false + force_update_below = 48
+    -> v47 aur neeche sirf "Update Now" (app lock)
+    -> v48 aur upar normal chalega
+- force_update = true
+    -> emergency: har version force update
+- show_dialog = false
+    -> dialog hide + force update

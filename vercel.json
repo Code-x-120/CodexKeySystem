@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.py": {
+      "memory": 1024,
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/panel/index.html" },
+    { "source": "/panel", "destination": "/panel/index.html" },
+    { "source": "/api", "destination": "/api/index" }
+  ]
+}

@@ -1,0 +1,23 @@
+CODEX VERIFY MODULE — HOOK
+==========================
+
+Launcher Activity ke onCreate() me super.onCreate(...) ke BAAD:
+
+    invoke-static {p0}, Lcom/codex/key/CodexVerify;->init(Landroid/app/Activity;)V
+
+Apna host URL DEX ke andar dene ke liye (asset ke bajaye):
+
+    const-string v0, "https://your-host.vercel.app"
+    invoke-static {p0, v0}, Lcom/codex/key/CodexVerify;->init(Landroid/app/Activity;Ljava/lang/String;)V
+
+Zaroori:
+- dex/classes_verify.dex ko next free classesN.dex banao.
+- assets/codex_verify.json ko APK ke assets/ folder me rakho.
+- codex_verify.json ka key_secret wahi rakho jo bot ke KEY_SECRET me hai
+  (default: CODEX-KEY-SYSTEM-2026).
+- host_url wahi Vercel domain ho jahan api/index.py deploy hua hai.
+
+Verify app har check pe host se state leta hai:
+    <host>/api/index?codex=state&did=...&report=1&model=...&battery=...
+Bot jawab me VALID_DAYS / VALID_HOURS, #X|DID (blocked) aur
+"DID | YYYY-MM-DD" (approved + expiry) lines deta hai.

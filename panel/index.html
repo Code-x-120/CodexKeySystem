@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#070b14">
+<title>CODEX KEY SYSTEM</title>
+<style>
+:root{
+  --bg:#070b14;--bg2:#0b1220;--panel:#0f172a;--panel2:#111c33;--edge:#1e2b45;
+  --text:#e6edf7;--muted:#93a4bd;--dim:#64748b;
+  --cyan:#22d3ee;--indigo:#818cf8;--mint:#34d399;--amber:#fbbf24;--rose:#fb7185;
+  --glow:0 0 0 1px rgba(34,211,238,.08),0 18px 50px rgba(0,0,0,.35);
+  --radius:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;min-height:100vh;color:var(--text);
+  font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:
+    radial-gradient(900px 500px at 85% -10%,rgba(129,140,248,.18),transparent 60%),
+    radial-gradient(700px 420px at -10% 10%,rgba(34,211,238,.14),transparent 55%),
+    linear-gradient(180deg,var(--bg),var(--bg2));
+}
+body:before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
+  background-image:linear-gradient(rgba(148,163,184,.045) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(148,163,184,.045) 1px,transparent 1px);
+  background-size:44px 44px;
+  mask-image:radial-gradient(ellipse at 50% 0%,#000 0%,transparent 70%);
+}
+button,input,select{font:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{
+  outline:2px solid var(--cyan);outline-offset:2px
+}
+a{color:var(--cyan);text-decoration:none}
+.wrap{max-width:1240px;margin:0 auto;padding:0 22px 60px}
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:22px 0 18px;position:sticky;top:0;z-index:10;
+  background:linear-gradient(180deg,rgba(7,11,20,.94),rgba(7,11,20,.72) 70%,transparent);
+  backdrop-filter:blur(14px)
+}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{
+  width:42px;height:42px;border-radius:13px;display:grid;place-items:center;
+  background:linear-gradient(145deg,rgba(34,211,238,.2),rgba(129,140,248,.25));
+  border:1px solid rgba(34,211,238,.35);box-shadow:0 0 30px rgba(34,211,238,.18);
+  font-weight:900;font-size:19px;color:#c7f9ff;letter-spacing:-1px
+}
+.brand b{font-size:15px;letter-spacing:2.4px}
+.brand small{display:block;color:var(--dim);font-size:9px;letter-spacing:2.6px;margin-top:2px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{
+  color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.6px;
+  padding:9px 12px;border-radius:9px;border:1px solid transparent
+}
+nav a:hover{color:var(--text);background:rgba(148,163,184,.08)}
+nav a.on{color:#d9fbff;background:rgba(34,211,238,.1);border-color:rgba(34,211,238,.22)}
+.status{
+  display:inline-flex;align-items:center;gap:8px;font-size:10px;font-weight:800;
+  letter-spacing:1.2px;color:var(--muted);white-space:nowrap
+}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.status.ok{color:#b7f7d8}.status.ok i{background:var(--mint);box-shadow:0 0 10px var(--mint)}
+.status.bad{color:#ffc0c8}.status.bad i{background:var(--rose);box-shadow:0 0 10px var(--rose)}
+.hero{
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(320px,.8fr);gap:18px;
+  margin:18px 0 20px
+}
+.hero-copy,.hero-side,.card{
+  border:1px solid var(--edge);border-radius:var(--radius);background:
+    linear-gradient(150deg,rgba(17,28,51,.92),rgba(10,16,30,.94));box-shadow:var(--glow)
+}
+.hero-copy{padding:34px 32px;position:relative;overflow:hidden}
+.hero-copy:after{
+  content:"";position:absolute;right:-90px;top:-110px;width:280px;height:280px;border-radius:50%;
+  background:radial-gradient(circle,rgba(34,211,238,.22),transparent 65%);pointer-events:none
+}
+.kicker{font-size:10px;letter-spacing:2.4px;color:var(--cyan);font-weight:800}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.04;letter-spacing:-1.6px;margin:14px 0 12px}
+h1 span{background:linear-gradient(90deg,var(--cyan),var(--indigo));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero-copy p{color:var(--muted);max-width:520px;margin:0 0 20px;font-size:13px}
+.hero-actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn{
+  border:1px solid var(--edge);background:rgba(148,163,184,.06);color:var(--text);
+  border-radius:11px;padding:11px 15px;font-size:12px;font-weight:800;letter-spacing:.3px
+}
+.btn:hover{border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.08)}
+.btn.primary{
+  border:0;background:linear-gradient(105deg,var(--cyan),#4f8cff 55%,var(--indigo));
+  color:#04111c;box-shadow:0 12px 30px rgba(34,211,238,.22)
+}
+.btn.primary:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.btn.ghost{background:transparent}
+.btn.danger{color:#ffc4cc;border-color:rgba(251,113,133,.3)}
+.btn:disabled{opacity:.55;cursor:wait}
+.hero-side{padding:22px;display:flex;flex-direction:column;gap:12px;justify-content:center}
+.stat{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 14px;border:1px solid rgba(148,163,184,.12);border-radius:12px;
+  background:rgba(2,6,16,.35)
+}
+.stat small{color:var(--muted);font-size:10px;letter-spacing:1.4px;font-weight:800}
+.stat b{font-size:22px;letter-spacing:-.6px}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(340px,.9fr);gap:18px;align-items:start}
+.card{padding:22px}
+.card h2{font-size:15px;letter-spacing:.2px;margin:0}
+.card .sub{color:var(--muted);font-size:11px;margin:5px 0 0}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+.badge{
+  display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 9px;
+  font-size:9px;font-weight:900;letter-spacing:.9px;border:1px solid transparent
+}
+.badge.ok{color:#a7f3d0;background:rgba(52,211,153,.1);border-color:rgba(52,211,153,.25)}
+.badge.warn{color:#fde68a;background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.25)}
+.badge.bad{color:#fecdd3;background:rgba(251,113,133,.1);border-color:rgba(251,113,133,.25)}
+.badge.info{color:#bae6fd;background:rgba(34,211,238,.1);border-color:rgba(34,211,238,.25)}
+.field{margin-top:13px}
+.field label{display:block;font-size:9px;letter-spacing:1.5px;color:var(--muted);font-weight:900;margin-bottom:7px}
+.field input,.field select,.search{
+  width:100%;border:1px solid var(--edge);background:#070d19;color:var(--text);
+  border-radius:10px;padding:12px 12px;outline:0
+}
+.field input::placeholder,.search::placeholder{color:#52627a}
+.field input:focus,.field select:focus,.search:focus{border-color:rgba(34,211,238,.55);box-shadow:0 0 0 3px rgba(34,211,238,.1)}
+.hint{color:var(--dim);font-size:10px;line-height:1.5;margin-top:6px}
+.tabs{display:flex;gap:4px;background:#070d19;border:1px solid var(--edge);border-radius:11px;padding:4px;margin-top:15px}
+.tab{flex:1;border:0;background:transparent;color:var(--muted);border-radius:8px;padding:9px;font-size:11px;font-weight:800}
+.tab.on{background:rgba(34,211,238,.12);color:#d9fbff}
+.row{display:flex;gap:9px;flex-wrap:wrap}
+.row > *{flex:1;min-width:130px}
+.search{margin:14px 0 6px;padding:11px 12px;font-size:11px}
+.list{min-height:190px}
+.keyrow{
+  display:flex;align-items:center;gap:11px;padding:13px 0;border-top:1px solid rgba(148,163,184,.1)
+}
+.keyicon{
+  width:36px;height:36px;flex:0 0 36px;border-radius:10px;display:grid;place-items:center;
+  background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.18);color:#a5f3fc;font-size:15px
+}
+.keymain{flex:1;min-width:0}
+.keymain b{display:block;font-size:11.5px;word-break:break-all}
+.keymain small{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+.actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.mini{
+  border:1px solid var(--edge);background:rgba(148,163,184,.05);color:var(--muted);
+  border-radius:8px;padding:6px 8px;font-size:9px;font-weight:800
+}
+.mini:hover{color:var(--text);border-color:rgba(34,211,238,.35)}
+.mini.danger:hover{color:#ffc4cc;border-color:rgba(251,113,133,.4)}
+.empty{text-align:center;padding:42px 12px;color:var(--muted);font-size:11px}
+.empty b{display:block;color:var(--text);font-size:13px;margin-bottom:5px}
+.result{display:none;margin-top:14px;border:1px solid rgba(52,211,153,.3);background:rgba(52,211,153,.06);border-radius:11px;padding:12px}
+.result.show{display:block}
+.result small{display:block;font-size:9px;letter-spacing:1.4px;color:#a7f3d0;font-weight:900}
+.result b{display:block;font-size:13px;word-break:break-all;margin:6px 0 9px}
+.foot{display:flex;justify-content:space-between;gap:12px;color:var(--dim);font-size:10px;border-top:1px solid rgba(148,163,184,.12);margin-top:26px;padding-top:16px}
+.toast{
+  position:fixed;right:20px;bottom:20px;z-index:30;max-width:min(360px,calc(100vw - 40px));
+  border:1px solid rgba(34,211,238,.35);background:#0b1424;color:#dffaff;
+  border-radius:11px;padding:12px 14px;font-size:11px;font-weight:700;
+  box-shadow:0 18px 50px rgba(0,0,0,.45);opacity:0;transform:translateY(10px);
+  transition:.2s;pointer-events:none
+}
+.toast.show{opacity:1;transform:none}
+.toast.bad{border-color:rgba(251,113,133,.4);color:#ffd9de}
+dialog{
+  width:min(520px,calc(100% - 28px));border:1px solid var(--edge);border-radius:16px;
+  background:#0b1424;color:var(--text);padding:20px
+}
+dialog::backdrop{background:rgba(2,6,16,.78);backdrop-filter:blur(4px)}
+.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dialog-head h3{margin:0;font-size:14px}
+.dialog-head button{border:0;background:none;color:var(--muted);font-size:24px;line-height:1}
+.appcard{border:1px solid var(--edge);border-radius:12px;padding:13px;margin-top:10px;background:rgba(2,6,16,.3)}
+.appcard b{font-size:12px}
+.appcard small{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+.appcard .actions{margin-top:9px;justify-content:flex-start}
+.hidden{display:none!important}
+@media(max-width:900px){
+  .hero,.grid{grid-template-columns:1fr}
+  header{flex-wrap:wrap}
+  nav{order:3;width:100%;overflow-x:auto}
+  .hero-copy{padding:26px 22px}
+}
+@media(max-width:520px){
+  .wrap{padding:0 14px 40px}
+  .card{padding:17px}
+  .keyrow{flex-wrap:wrap}
+  .actions{margin-left:auto}
+  .brand b{font-size:13px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="mark">C</div>
+      <div><b>CODEX</b><small>KEY SYSTEM</small></div>
+    </div>
+    <nav>
+      <a class="on" href="#overview">Overview</a>
+      <a href="#keys">Keys</a>
+      <a href="#devices">Devices</a>
+      <a href="#apps">Apps</a>
+    </nav>
+    <span class="status" id="status"><i></i>CONNECTING</span>
+  </header>
+
+  <section class="hero" id="overview">
+    <div class="hero-copy">
+      <div class="kicker">ONE KEY · ONE DEVICE · FULL CONTROL</div>
+      <h1>Your licence studio,<br><span>rebuilt for CODEX.</span></h1>
+      <p>Generate device-bound keys, watch every install and control the app dialog, announcements and force-update rules from one clean panel. The same Firebase tree powers the Telegram bot and every injected app.</p>
+      <div class="hero-actions">
+        <button class="btn primary" id="jumpGenerate">Generate a key</button>
+        <a class="btn ghost" href="#apps">App control</a>
+        <button class="btn ghost" id="exportBtn">Export JSON</button>
+      </div>
+    </div>
+    <div class="hero-side">
+      <div class="stat"><small>TOTAL KEYS</small><b id="totalKeys">—</b></div>
+      <div class="stat"><small>ACTIVE</small><b id="activeKeys">—</b></div>
+      <div class="stat"><small>BOUND DEVICES</small><b id="boundDevices">—</b></div>
+      <div class="stat"><small>BLOCKED</small><b id="blockedDevices">—</b></div>
+    </div>
+  </section>
+
+  <section class="card" id="connectCard">
+    <div class="card-head">
+      <div><h2>Firebase connection</h2><p class="sub">Paste your Realtime Database base URL. It stays in this browser only.</p></div>
+      <span class="badge info">DIRECT REST</span>
+    </div>
+    <form id="connectForm">
+      <div class="field">
+        <label>FIREBASE DATABASE URL</label>
+        <input id="firebaseUrl" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" autocomplete="url" required>
+        <div class="hint">Base URL only — no <code>/codex/...</code> and no <code>.json</code>.</div>
+      </div>
+      <button class="btn primary" type="submit">Save &amp; connect</button>
+    </form>
+  </section>
+
+  <div class="grid" style="margin-top:18px">
+    <section class="card" id="keys">
+      <div class="card-head">
+        <div><h2>Licence keys</h2><p class="sub">Every key is limited to one device.</p></div>
+        <button class="mini" id="refreshBtn">Refresh</button>
+      </div>
+      <input class="search" id="search" placeholder="Search key, label or device">
+      <div class="list" id="keyList"><div class="empty">Connect Firebase to load keys.</div></div>
+    </section>
+
+    <section class="card" id="generate">
+      <div class="card-head">
+        <div><h2>Generate key</h2><p class="sub">Bind a key to a device before it ever runs.</p></div>
+        <span class="badge info">ONE DEVICE</span>
+      </div>
+      <div class="tabs">
+        <button class="tab on" id="tabRandom" type="button">Random</button>
+        <button class="tab" id="tabCustom" type="button">Custom</button>
+      </div>
+      <form id="genForm">
+        <div class="field">
+          <label>DEVICE ID</label>
+          <input id="device" placeholder="Paste the Device ID from the login screen" maxlength="80" autocomplete="off" required>
+          <div class="hint">The login module shows a <code>d_...</code> ID. One key can bind only this device.</div>
+        </div>
+        <div class="field hidden" id="customField">
+          <label>CUSTOM KEY</label>
+          <input id="custom" placeholder="CDX-XXXXXXXX-XXXXXXXXXXXX" maxlength="80" autocomplete="off">
+          <div class="hint">Exact shape: <code>CDX-XXXXXXXX-XXXXXXXXXXXX</code> (8 + 12 characters).</div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>VALIDITY</label>
+            <select id="duration">
+              <option value="0">Lifetime</option>
+              <option value="1">1 day</option>
+              <option value="7">7 days</option>
+              <option value="30" selected>30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>LABEL</label>
+            <input id="label" placeholder="Optional note" maxlength="60" autocomplete="off">
+          </div>
+        </div>
+        <button class="btn primary" id="genBtn" type="submit">Generate device-bound key</button>
+      </form>
+      <div class="result" id="result"><small>NEW KEY</small><b id="newKey"></b><button class="mini" id="copyNew">Copy</button></div>
+    </section>
+  </div>
+
+  <section class="card" id="devices" style="margin-top:18px">
+    <div class="card-head">
+      <div><h2>Devices</h2><p class="sub">Live registry written by the apps and the bot.</p></div>
+      <button class="mini" id="refreshDevices">Refresh</button>
+    </div>
+    <div class="list" id="deviceList"><div class="empty">Connect Firebase to load devices.</div></div>
+  </section>
+
+  <section class="card" id="apps" style="margin-top:18px">
+    <div class="card-head">
+      <div><h2>App control</h2><p class="sub">Per-app dialog, announcement and force-update rules.</p></div>
+      <button class="mini" id="refreshApps">Refresh</button>
+    </div>
+    <div id="appList"><div class="empty">Connect Firebase to load apps.</div></div>
+  </section>
+
+  <footer class="foot">
+    <span>CODEX KEY SYSTEM · one key, one device</span>
+    <span id="footStatus">NOT CONNECTED</span>
+  </footer>
+</div>
+
+<dialog id="deviceDialog">
+  <div class="dialog-head"><h3>Device</h3><button id="closeDevice" aria-label="Close">×</button></div>
+  <div id="deviceDetail"></div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const DB_KEY = 'codex_firebase_url';
+let db = localStorage.getItem(DB_KEY) || '';
+let keys = {}, devices = {}, apps = {}, blocks = {};
+let mode = 'random', timer = null;
+
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const fmtDate = v => v ? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : 'Lifetime';
+const ago = ms => {
+  if (!ms) return 'never';
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 90) return 'just now';
+  if (s < 3600) return Math.floor(s/60) + ' min ago';
+  if (s < 86400) return Math.floor(s/3600) + ' h ago';
+  return Math.floor(s/86400) + ' d ago';
+};
+const active = r => !!r && r.enabled !== false && (!num(r.expiresAt) || num(r.expiresAt) > Date.now());
+
+function note(text, bad) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.classList.toggle('bad', !!bad);
+  t.classList.add('show');
+  clearTimeout(timer);
+  timer = setTimeout(() => t.classList.remove('show'), 3600);
+}
+
+function baseUrl() {
+  if (!db) throw new Error('Add your Firebase database URL first');
+  return db.replace(/\/+$/, '');
+}
+function path(p) { return baseUrl() + '/' + String(p).replace(/^\/+|\/+$/g, '') + '.json'; }
+
+async function read(p) {
+  const r = await fetch(path(p), {headers:{'X-Firebase-ETag':'true'}, cache:'no-store'});
+  if (!r.ok) throw new Error('Firebase read failed (HTTP ' + r.status + ')');
+  return [await r.json(), r.headers.get('ETag')];
+}
+
+async function modify(p, fn) {
+  for (let i = 0; i < 5; i++) {
+    const [old, tag] = await read(p);
+    if (!tag) throw new Error('Firebase ETag missing');
+    const next = fn(old);
+    const r = await fetch(path(p), {
+      method:'PUT',
+      headers:{'Content-Type':'application/json','if-match':tag},
+      body:JSON.stringify(next)
+    });
+    if (r.status === 412) continue;
+    if (!r.ok) throw new Error('Firebase write failed (HTTP ' + r.status + ')');
+    return next;
+  }
+  throw new Error('Key changed, please retry');
+}
+
+async function write(p, value, method) {
+  const r = await fetch(path(p), {
+    method: method || 'PUT',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(value)
+  });
+  if (!r.ok) throw new Error('Firebase write failed (HTTP ' + r.status + ')');
+  return r.json().catch(() => null);
+}
+
+function normalizeDatabase(value) {
+  let u;
+  try { u = new URL(String(value).trim()); } catch { throw new Error('Enter a valid Firebase URL'); }
+  const h = u.hostname.toLowerCase();
+  const ok = h.endsWith('.firebaseio.com') || h.endsWith('.firebasedatabase.app');
+  if (u.protocol !== 'https:' || !ok || u.username || u.password || u.port ||
+      (u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) {
+    throw new Error('Only the HTTPS Firebase database base URL is allowed');
+  }
+  return 'https://' + h;
+}
+
+function setStatus(kind, label) {
+  const s = $('#status');
+  s.className = 'status ' + kind;
+  s.innerHTML = '<i></i>' + label;
+  $('#footStatus').textContent = label;
+}
+
+async function refreshAll() {
+  if (!db) {
+    setStatus('', 'ADD FIREBASE URL');
+    $('#keyList').innerHTML = '<div class="empty"><b>Connect Firebase</b>Paste the database URL above.</div>';
+    return false;
+  }
+  try {
+    const [k, d, a, b] = await Promise.all([
+      read('codex/licenses'), read('codex/devices'), read('codex/apps'), read('codex/blocks')
+    ]);
+    keys = k[0] || {};
+    devices = d[0] || {};
+    apps = a[0] || {};
+    blocks = b[0] || {};
+    setStatus('ok', 'FIREBASE LIVE');
+    renderKeys();
+    renderDevices();
+    renderApps();
+    renderStats();
+    return true;
+  } catch (e) {
+    setStatus('bad', 'CONNECTION FAILED');
+    $('#keyList').innerHTML = '<div class="empty"><b>Could not connect</b>' + esc(e.message) + '<br>Check the URL and database rules.</div>';
+    return false;
+  }
+}
+
+function renderStats() {
+  const all = Object.values(keys).filter(v => v && typeof v === 'object');
+  $('#totalKeys').textContent = all.length;
+  $('#activeKeys').textContent = all.filter(active).length;
+  $('#boundDevices').textContent = all.reduce((n, v) => n + Object.keys(v.devices || {}).length, 0);
+  $('#blockedDevices').textContent = Object.keys(blocks || {}).length;
+}
+
+function keyState(v) {
+  if (!v.enabled) return 'disabled';
+  if (num(v.expiresAt) && num(v.expiresAt) <= Date.now()) return 'expired';
+  return 'active';
+}
+
+function renderKeys() {
+  const q = ($('#search').value || '').trim().toLowerCase();
+  const items = Object.entries(keys)
+    .filter(([, v]) => v && typeof v === 'object')
+    .sort((a, b) => num(b[1].createdAt) - num(a[1].createdAt))
+    .filter(([k, v]) => (k + ' ' + (v.label || '') + ' ' + Object.keys(v.devices || {}).join(' ')).toLowerCase().includes(q));
+  if (!items.length) {
+    $('#keyList').innerHTML = '<div class="empty"><b>No keys found</b>Generate the first device-bound key.</div>';
+    return;
+  }
+  $('#keyList').innerHTML = items.map(([k, v]) => {
+    const st = keyState(v);
+    const n = Object.keys(v.devices || {}).length;
+    return `<div class="keyrow">
+      <div class="keyicon">◇</div>
+      <div class="keymain"><b>${esc(k)}</b><small>${n}/${num(v.maxDevices) || 1} device · ${esc(fmtDate(v.expiresAt))} · ${esc(v.label || 'Device-bound')}</small></div>
+      <span class="badge ${st === 'active' ? 'ok' : st === 'expired' ? 'warn' : 'bad'}">${st.toUpperCase()}</span>
+      <div class="actions">
+        <button class="mini" data-a="copy" data-k="${esc(k)}">Copy</button>
+        <button class="mini" data-a="toggle" data-k="${esc(k)}">${v.enabled ? 'Disable' : 'Enable'}</button>
+        <button class="mini" data-a="unbind" data-k="${esc(k)}">Unbind</button>
+        <button class="mini danger" data-a="delete" data-k="${esc(k)}">Delete</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderDevices() {
+  const merged = {};
+  Object.entries(devices || {}).forEach(([id, d]) => {
+    if (d && typeof d === 'object') merged[id] = {...d, id};
+  });
+  Object.entries(keys || {}).forEach(([k, v]) => {
+    if (!v || typeof v !== 'object') return;
+    Object.entries(v.devices || {}).forEach(([id, info]) => {
+      if (!merged[id]) merged[id] = {
+        id,
+        model: (info && info.name) || 'Android device',
+        status: active(v) ? 'ACTIVE' : 'EXPIRED',
+        key: k,
+        expiresAt: v.expiresAt,
+        first: info && info.firstSeen,
+        last: info && info.lastSeen
+      };
+    });
+  });
+  const items = Object.entries(merged).filter(([, v]) => v && typeof v === 'object')
+    .sort((a, b) => num(b[1].last) - num(a[1].last));
+  if (!items.length) {
+    $('#deviceList').innerHTML = '<div class="empty"><b>No devices yet</b>Open an injected app to register it.</div>';
+    return;
+  }
+  $('#deviceList').innerHTML = items.slice(0, 40).map(([id, d]) => {
+    const blocked = !!(blocks || {})[id];
+    const st = blocked ? 'blocked' : String(d.status || 'PENDING').toUpperCase();
+    const cls = st === 'ACTIVE' ? 'ok' : st === 'PENDING' ? 'warn' : 'bad';
+    return `<div class="keyrow">
+      <div class="keyicon">▣</div>
+      <div class="keymain"><b>${esc(d.model || 'Android device')}</b><small><code>${esc(id.slice(0, 26))}…</code> · ${esc(d.battery ?? '?')}% · ${esc(ago(num(d.last)))}</small></div>
+      <span class="badge ${cls}">${esc(st)}</span>
+      <div class="actions">
+        <button class="mini" data-da="info" data-id="${esc(id)}">Info</button>
+        <button class="mini ${blocked ? '' : 'danger'}" data-da="${blocked ? 'unblock' : 'block'}" data-id="${esc(id)}">${blocked ? 'Unblock' : 'Block'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function appMode(c) {
+  if (!c) return 'default';
+  if (c.enabled === false) return 'off';
+  if (c.force_update) return 'force all';
+  if (num(c.force_update_below) > 0) return 'force below v' + num(c.force_update_below);
+  return 'normal';
+}
+
+function renderApps() {
+  const ids = Object.keys(apps || {});
+  if (!ids.includes('default')) ids.unshift('default');
+  $('#appList').innerHTML = ids.map(id => {
+    const c = apps[id] || {};
+    const mode = appMode(c);
+    const cls = mode === 'normal' ? 'ok' : mode === 'off' ? 'bad' : 'warn';
+    return `<div class="appcard">
+      <div class="card-head" style="margin:0">
+        <div><b>${esc(c.name || id)}</b><small><code>${esc(id)}</code> · ${esc(mode)}</small></div>
+        <span class="badge ${cls}">${esc(mode.toUpperCase())}</span>
+      </div>
+      <div class="actions">
+        <button class="mini" data-pa="normal" data-app="${esc(id)}">Normal</button>
+        <button class="mini" data-pa="force" data-app="${esc(id)}">Force old</button>
+        <button class="mini" data-pa="forceall" data-app="${esc(id)}">Force all</button>
+        <button class="mini danger" data-pa="off" data-app="${esc(id)}">Off</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function setAppMode(id, action) {
+  let patch;
+  if (action === 'normal') patch = {enabled:true, show_dialog:true, force_update:false, force_update_below:0};
+  else if (action === 'forceall') patch = {enabled:true, show_dialog:true, force_update:true};
+  else if (action === 'off') patch = {enabled:false};
+  else if (action === 'force') {
+    const v = prompt('New version code (apps below it will be forced):', String(num((apps[id]||{}).latest_version) || 48));
+    if (v === null) return;
+    const ver = parseInt(v, 10);
+    if (!ver || ver < 1) { note('Enter a positive version code', true); return; }
+    patch = {enabled:true, show_dialog:true, force_update:false, force_update_below:ver, latest_version:ver};
+  }
+  await write('codex/apps/' + id, patch, 'PATCH');
+  note('App mode updated');
+  await refreshAll();
+}
+
+function newKey() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const pick = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), x => alphabet[x % alphabet.length]).join('');
+  return 'CDX-' + pick(8) + '-' + pick(12);
+}
+
+async function generate(e) {
+  e.preventDefault();
+  const btn = $('#genBtn');
+  btn.disabled = true;
+  try {
+    const did = $('#device').value.trim();
+    if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(did)) throw new Error('Paste a valid Device ID');
+    const k = mode === 'custom' ? $('#custom').value.trim().toUpperCase() : newKey();
+    if (!/^CDX-[A-Z0-9]{8}-[A-Z0-9]{12}$/.test(k)) throw new Error('Key shape: CDX-XXXXXXXX-XXXXXXXXXXXX');
+    const days = parseInt($('#duration').value, 10) || 0;
+    const now = Date.now();
+    const rec = {
+      enabled: true,
+      createdAt: now,
+      expiresAt: days ? now + days * 86400000 : 0,
+      maxDevices: 1,
+      label: ($('#label').value.trim() || 'Device-bound').slice(0, 60),
+      devices: {}
+    };
+    rec.devices[did] = {name:'Assigned device', firstSeen:now, lastSeen:now};
+    await modify('codex/licenses/' + k, old => {
+      if (old !== null) throw new Error('This key already exists');
+      return rec;
+    });
+    await write('codex/devices/' + did, {id:did, status:'ACTIVE', expiresAt:rec.expiresAt, key:k, first:now, last:now}, 'PATCH').catch(() => null);
+    $('#newKey').textContent = k;
+    $('#result').classList.add('show');
+    $('#device').value = '';
+    $('#custom').value = '';
+    $('#label').value = '';
+    note('Device-bound key created');
+    await refreshAll();
+  } catch (err) {
+    note(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); note('Copied'); }
+  catch { prompt('Copy:', text); }
+}
+
+async function exportJson() {
+  try {
+    const data = {exportedAt:new Date().toISOString(), apps, devices, licenses:keys, blocks};
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'codex-key-system-export.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    note('Export ready');
+  } catch (e) { note('Export failed', true); }
+}
+
+function showDevice(id) {
+  const d = devices[id] || {};
+  const b = !!(blocks || {})[id];
+  $('#deviceDetail').innerHTML = `
+    <div class="field"><label>DEVICE ID</label><div style="word-break:break-all"><code>${esc(id)}</code></div></div>
+    <div class="field"><label>MODEL</label><div>${esc(d.model || '—')}</div></div>
+    <div class="field"><label>STATUS</label><div>${b ? 'BLOCKED' : esc(d.status || 'PENDING')}</div></div>
+    <div class="field"><label>BATTERY / APP</label><div>${esc(d.battery ?? '?')}% · ${esc(d.app || 'default')}</div></div>
+    <div class="field"><label>LAST SEEN</label><div>${esc(ago(num(d.last)))}</div></div>`;
+  $('#deviceDialog').showModal();
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-a],[data-da],[data-pa]');
+  if (!b) return;
+  try {
+    if (b.dataset.a) {
+      const k = b.dataset.k;
+      if (b.dataset.a === 'copy') return copy(k);
+      if (b.dataset.a === 'delete') {
+        if (!confirm('Delete this key and its device bindings?')) return;
+        await modify('codex/licenses/' + k, () => null);
+        note('Key deleted');
+      } else if (b.dataset.a === 'toggle') {
+        await modify('codex/licenses/' + k, old => {
+          if (!old) throw new Error('Key not found');
+          old.enabled = !old.enabled;
+          return old;
+        });
+        note('Key updated');
+      } else if (b.dataset.a === 'unbind') {
+        await modify('codex/licenses/' + k, old => {
+          if (!old) throw new Error('Key not found');
+          old.devices = {};
+          return old;
+        });
+        note('Key unbound');
+      }
+      await refreshAll();
+    } else if (b.dataset.da) {
+      const id = b.dataset.id;
+      if (b.dataset.da === 'info') return showDevice(id);
+      if (b.dataset.da === 'block') {
+        await write('codex/blocks/' + id, {at:Date.now(), reason:'panel'});
+        await write('codex/devices/' + id, {status:'REVOKED'}, 'PATCH').catch(() => null);
+        note('Device blocked');
+      } else {
+        await write('codex/blocks/' + id, null);
+        await write('codex/devices/' + id, {status:'PENDING'}, 'PATCH').catch(() => null);
+        note('Device unblocked');
+      }
+      await refreshAll();
+    } else if (b.dataset.pa) {
+      await setAppMode(b.dataset.app, b.dataset.pa);
+    }
+  } catch (err) { note(err.message, true); }
+});
+
+$('#connectForm').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    db = normalizeDatabase($('#firebaseUrl').value);
+    localStorage.setItem(DB_KEY, db);
+    $('#firebaseUrl').value = db;
+    note('Firebase connected');
+    await refreshAll();
+  } catch (err) { note(err.message, true); }
+};
+$('#tabRandom').onclick = () => { mode='random'; $('#tabRandom').classList.add('on'); $('#tabCustom').classList.remove('on'); $('#customField').classList.add('hidden'); };
+$('#tabCustom').onclick = () => { mode='custom'; $('#tabCustom').classList.add('on'); $('#tabRandom').classList.remove('on'); $('#customField').classList.remove('hidden'); };
+$('#genForm').onsubmit = generate;
+$('#search').oninput = renderKeys;
+$('#refreshBtn').onclick = refreshAll;
+$('#refreshDevices').onclick = refreshAll;
+$('#refreshApps').onclick = refreshAll;
+$('#exportBtn').onclick = exportJson;
+$('#copyNew').onclick = () => copy($('#newKey').textContent);
+$('#closeDevice').onclick = () => $('#deviceDialog').close();
+$('#jumpGenerate').onclick = () => $('#generate').scrollIntoView({behavior:'smooth'});
+
+$('#firebaseUrl').value = db;
+if (db) refreshAll();
+setInterval(() => { if (db) refreshAll(); }, 20000);
+</script>
+</body>
+</html>
