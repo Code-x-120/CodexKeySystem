@@ -3,7 +3,7 @@ CODEX TOAST / DIALOG MODULE — HOOK
 
 Launcher Activity ke onCreate() me:
 
-[1] Default host (codex-control.vercel.app) — 1 line:
+[1] Default host (codex-key-sys.vercel.app) — 1 line:
 
     invoke-static {p0}, Lcom/codex/key/CodexToast;->init(Landroid/content/Context;)V
 
