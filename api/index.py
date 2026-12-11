@@ -1798,11 +1798,8 @@ class handler(BaseHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-            if "panel" in q or parsed.path in ("/", "/panel", "/panel/", "/panel/index.html", "/index.html"):
-                page = panel_html()
-                if page:
-                    self._send(200, page, "text/html")
-                    return
+            # API checks pehle: Vercel rewrite root requests ko ?panel=1 deta hai,
+            # is liye ?health / ?config / ?codex=state ko panel se pehle handle karna zaroori hai.
             if "config" in q or parsed.path.rstrip("/").endswith("/config"):
                 app = clean_app((q.get("app") or [DEFAULT_APP])[0])
                 self._send(200, json.dumps(api_config(app), ensure_ascii=False))
@@ -1813,6 +1810,11 @@ class handler(BaseHTTPRequestHandler):
             if "health" in q:
                 self._send(200, json.dumps(api_health(), ensure_ascii=False))
                 return
+            if "panel" in q or parsed.path in ("/panel", "/panel/", "/panel/index.html", "/index.html"):
+                page = panel_html()
+                if page:
+                    self._send(200, page, "text/html")
+                    return
             self._send(200, json.dumps({
                 "ok": True, "bot": "CODEX KEY SYSTEM", "version": APP_VERSION,
                 "endpoints": ["?config&app=ID", "?codex=state&did=...", "?health"],

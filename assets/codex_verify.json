@@ -1,1 +1,7 @@
-{"admin_url":"https://t.me/CodexControl","host_url":"https://codex-control.vercel.app","key_secret":"CODEX-KEY-SYSTEM-2027","logo_url":"https://files.catbox.moe/g7su2i.png","valid_hours":48}
+{
+  "admin_url": "https://t.me/CodexControl",
+  "host_url": "https://codex-key-system-nine.vercel.app",
+  "key_secret": "CODEX-KEY-SYSTEM-2027",
+  "logo_url": "https://files.catbox.moe/g7su2i.png",
+  "valid_hours": 48
+}
