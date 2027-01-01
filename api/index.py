@@ -1021,6 +1021,7 @@ def lr_menu_kb(config):
         ])
     else:
         rows.append([{"text": "👤 Owner", "url": LR_OWNER_URL}])
+    rows.append([{"text": "🧩 CODEX Key System", "callback_data": "m:home"}])
     return rows
 
 
@@ -1869,10 +1870,10 @@ def handle_command(uid, chat_id, text):
         send(chat_id, admin_denied(uid))
         return True
 
-    if cmd in ("remote", "loginremote"):
+    if cmd in ("remote", "loginremote", "start", "menu"):
         lr_send_menu(chat_id, lr_load_config(True))
         return True
-    if cmd in ("start", "menu"):
+    if cmd in ("ks", "keysystem", "panel"):
         send(chat_id, *screen_home(uid))
     elif cmd == "help":
         send(chat_id, *screen_help(uid))
@@ -2167,6 +2168,12 @@ class handler(BaseHTTPRequestHandler):
             if (q.get("config") or [""])[0] == "1":
                 cfg = lr_load_config(True)
                 self._send(200, json.dumps(lr_public_config(cfg), ensure_ascii=False))
+                return
+            if (q.get("diag") or [""])[0] == "1":
+                self._send(200, json.dumps({
+                    "me": tg("getMe"),
+                    "webhook": tg("getWebhookInfo"),
+                }, ensure_ascii=False))
                 return
             if (q.get("setup") or [""])[0] == "1":
                 host = (self.headers.get("x-forwarded-host") or self.headers.get("host") or "").split(",")[0].strip()
