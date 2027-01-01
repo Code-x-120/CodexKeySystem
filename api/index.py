@@ -2169,17 +2169,6 @@ class handler(BaseHTTPRequestHandler):
                 cfg = lr_load_config(True)
                 self._send(200, json.dumps(lr_public_config(cfg), ensure_ascii=False))
                 return
-            if (q.get("diag") or [""])[0] == "1":
-                self._send(200, json.dumps({
-                    "me": tg("getMe"),
-                    "webhook": tg("getWebhookInfo"),
-                }, ensure_ascii=False))
-                return
-            if (q.get("testmenu") or [""])[0] == "1":
-                config = lr_load_config(True)
-                r = send(admin_first(), lr_menu_text(config), lr_menu_kb(config))
-                self._send(200, json.dumps(r, ensure_ascii=False))
-                return
             if (q.get("setup") or [""])[0] == "1":
                 host = (self.headers.get("x-forwarded-host") or self.headers.get("host") or "").split(",")[0].strip()
                 payload = {
