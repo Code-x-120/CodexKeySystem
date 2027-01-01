@@ -857,35 +857,13 @@ def kb(rows):
 
 
 def main_kb(uid):
-    app = current_app(uid)
-    return kb([
-        [("🎛 App Control", "m:app:" + app), ("📱 Devices", "m:dev")],
-        [("🔑 Keys", "m:keys"), ("📊 Stats", "m:stats")],
-        [("🧩 Apps", "m:apps"), ("⚙️ Settings", "m:set")],
-        [("📱 Login Remote", "lrm:home"), ("❓ Help", "m:help")],
-        [("🔄 Refresh", "m:home")],
-    ])
+    # Unified CODEX Control Panel keyboard (Login Remote + Key System, no duplicate switches)
+    return lr_menu_kb(lr_load_config(False), uid)
 
 
 def screen_home(uid):
-    app = current_app(uid)
-    fb_prefetch(["codex/apps/" + app, "codex/apps/" + DEFAULT_APP, "codex/devices", "codex/licenses"])
-    cfg = get_config(app)
-    devs = devices_all()
-    keys = licenses_all()
-    active_devs = sum(1 for d in devs if str(d.get("status", "")).upper() == "ACTIVE")
-    pending_devs = sum(1 for d in devs if str(d.get("status", "")).upper() == "PENDING")
-    active_keys = sum(1 for k in keys.values() if key_active(k))
-    text = (
-        "<b>CODEX KEY SYSTEM</b>\n"
-        "<i>Advanced control panel · v%s</i>\n\n"
-        "App: <b>%s</b>\n"
-        "Mode: <b>%s</b>\n\n"
-        "📱 Devices: <b>%d</b>  ·  ✅ Active: <b>%d</b>  ·  ⏳ Pending: <b>%d</b>\n"
-        "🔑 Keys: <b>%d</b>  ·  ✅ Active: <b>%d</b>\n\n"
-        "Choose a section below."
-    ) % (APP_VERSION, esc(app_name(app)), mode_label(cfg), len(devs), active_devs, pending_devs, len(keys), active_keys)
-    return text, main_kb(uid)
+    config = lr_load_config(True)
+    return lr_menu_text(config, "", uid), lr_menu_kb(config, uid)
 
 
 # --------------------------------------------------------------------------
@@ -989,30 +967,46 @@ def lr_make_key():
     return "CDX-" + part() + "-" + part()
 
 
-def lr_menu_kb(config):
+def lr_menu_kb(config, uid=None):
+    app = DEFAULT_APP
+    if uid:
+        try:
+            app = current_app(uid)
+        except Exception:
+            app = DEFAULT_APP
     rows = [
-        [{"text": "➕ Generate Key (Device ID)", "callback_data": "genkey"},
-         {"text": "📋 List Keys", "callback_data": "listkeys"}],
+        # ---- CODEX Login Remote (popup / lock / keys) ----
+        [{"text": "➕ Generate Login Key", "callback_data": "genkey"},
+         {"text": "📋 Login Keys", "callback_data": "listkeys"}],
         [{"text": "🚫 Ban / Unban Key", "callback_data": "set:_ban"},
-         {"text": "🗑 Delete Key", "callback_data": "set:_del"}],
-        [{"text": "📱 Reset Key Device", "callback_data": "set:_reset"},
-         {"text": "🎬 Change Video URL", "callback_data": "set:video_url"}],
-        [{"text": "🖼 Change Logo URL", "callback_data": "set:logo_url"},
-         {"text": "📢 Announcement", "callback_data": "set:announcement"}],
+         {"text": "🗑 Delete Login Key", "callback_data": "set:_del"}],
+        [{"text": "♻️ Reset Key Device", "callback_data": "set:_reset"},
+         {"text": "📊 Show Login Config", "callback_data": "show"}],
+        [{"text": "🔒 App Lock: " + lr_on_off(config.get("locked")), "callback_data": "toggle:locked"},
+         {"text": "🔐 Login: " + lr_on_off(config.get("login_enabled")), "callback_data": "toggle:login_enabled"}],
+        [{"text": "🛠 Maintenance: " + lr_on_off(config.get("maintenance")), "callback_data": "toggle:maintenance"},
+         {"text": "🔄 Force Update: " + lr_on_off(config.get("force_update")), "callback_data": "toggle:force_update"}],
+        [{"text": "🔊 Voice Welcome: " + lr_on_off(config.get("voice_enabled")), "callback_data": "toggle:voice_enabled"},
+         {"text": "🔢 Latest Version: " + str(config.get("latest_version", 0)), "callback_data": "set:latest_version"}],
+        [{"text": "🖼 Logo URL", "callback_data": "set:logo_url"},
+         {"text": "🎬 Video URL", "callback_data": "set:video_url"}],
+        [{"text": "📢 Announcement", "callback_data": "set:announcement"},
+         {"text": "🔗 Channel URL", "callback_data": "set:channel_url"}],
         [{"text": "👋 Welcome Toast", "callback_data": "set:welcome_text"},
          {"text": "🎙 Voice Message", "callback_data": "set:voice_text"}],
-        [{"text": "🔊 Voice Welcome: " + lr_on_off(config.get("voice_enabled")), "callback_data": "toggle:voice_enabled"},
-         {"text": "🔐 Login: " + lr_on_off(config.get("login_enabled")), "callback_data": "toggle:login_enabled"}],
-        [{"text": "🔒 App Lock: " + lr_on_off(config.get("locked")), "callback_data": "toggle:locked"},
-         {"text": "✏️ Lock Text", "callback_data": "set:lock_text"}],
-        [{"text": "🛠 Maintenance: " + lr_on_off(config.get("maintenance")), "callback_data": "toggle:maintenance"},
+        [{"text": "✏️ Lock Text", "callback_data": "set:lock_text"},
          {"text": "✏️ Maintenance Text", "callback_data": "set:maintenance_text"}],
-        [{"text": "🔄 Force Update: " + lr_on_off(config.get("force_update")), "callback_data": "toggle:force_update"},
-         {"text": "🔗 Update URL", "callback_data": "set:update_url"}],
         [{"text": "✏️ Update Text", "callback_data": "set:update_text"},
-         {"text": "🔢 Latest Version: " + str(config.get("latest_version", 0)), "callback_data": "set:latest_version"}],
-        [{"text": "📢 Channel URL (Get Access)", "callback_data": "set:channel_url"},
-         {"text": "📊 Show Full Config", "callback_data": "show"}],
+         {"text": "🔗 Update URL", "callback_data": "set:update_url"}],
+        # ---- CODEX Key System (apps / devices / licence keys) ----
+        [{"text": "🎛 App Control", "callback_data": "m:app:" + app},
+         {"text": "📱 Devices", "callback_data": "m:dev"}],
+        [{"text": "🔑 Licence Keys", "callback_data": "m:keys"},
+         {"text": "📊 Stats", "callback_data": "m:stats"}],
+        [{"text": "🧩 Apps", "callback_data": "m:apps"},
+         {"text": "⚙️ Key System Settings", "callback_data": "m:set"}],
+        [{"text": "❓ Help", "callback_data": "m:help"},
+         {"text": "🔄 Refresh", "callback_data": "m:home"}],
     ]
     if config.get("channel_url"):
         rows.append([
@@ -1021,22 +1015,32 @@ def lr_menu_kb(config):
         ])
     else:
         rows.append([{"text": "👤 Owner", "url": LR_OWNER_URL}])
-    rows.append([{"text": "🧩 CODEX Key System", "callback_data": "m:home"}])
     return rows
 
 
-def lr_menu_text(config, note=""):
+def lr_menu_text(config, note="", uid=None):
+    app_line = ""
+    if uid:
+        try:
+            app_line = "🧩 Key System App: <b>%s</b>\n" % esc(current_app(uid))
+        except Exception:
+            app_line = ""
     text = ((note + "\n\n") if note else "") + (
-        "🤖 <b>CODEX LOGIN REMOTE CONTROL v8</b>\n"
-        "Everything you change here updates in the app instantly.\n\n"
+        "🤖 <b>CODEX CONTROL PANEL</b>\n"
+        "<i>Login Remote + Key System · unified v8</i>\n\n"
         "🔑 Online Key System: <b>ACTIVE</b> (no offline password)\n"
-        "🔑 Keys: %d | 🔒 Lock: %s | 🔄 Force Update: %s (v%s)\n"
+        "🔑 Login Keys: %d | 🔐 Login: %s | 🔒 App Lock: %s\n"
+        "🛠 Maintenance: %s | 🔄 Force Update: %s (v%s)\n"
+        "%s"
         "👤 Owner: <a href=\"%s\">@Code_x_120</a>"
         % (
             len(config.get("keys") or {}),
+            lr_on_off(config.get("login_enabled")),
             lr_on_off(config.get("locked")),
+            lr_on_off(config.get("maintenance")),
             lr_on_off(config.get("force_update")),
             config.get("latest_version", 0),
+            app_line,
             LR_OWNER_URL,
         )
     )
@@ -1044,12 +1048,7 @@ def lr_menu_text(config, note=""):
 
 
 def lr_send_menu(chat_id, config, note=""):
-    return send(chat_id, lr_menu_text(config, note), lr_menu_kb(config))
-
-
-def lr_screen():
-    config = lr_load_config(True)
-    return lr_menu_text(config), lr_menu_kb(config)
+    return send(chat_id, lr_menu_text(config, note, chat_id), lr_menu_kb(config, chat_id))
 
 
 def lr_is_callback(data):
@@ -1081,14 +1080,14 @@ def lr_handle_callback(uid, chat_id, mid, data, show):
                     )
                 )
             text = "🔑 <b>All Keys</b>\n" + "\n".join(lines)
-        show(text, lr_menu_kb(config))
+        show(text, lr_menu_kb(config, uid))
         return
     if data == "show":
         show(
             "📊 <b>Current Config</b>\n<pre>"
             + esc(json.dumps(lr_public_config(config), indent=2, ensure_ascii=False))
             + "</pre>",
-            lr_menu_kb(config),
+            lr_menu_kb(config, uid),
         )
         return
     if data.startswith("set:"):
@@ -1101,8 +1100,8 @@ def lr_handle_callback(uid, chat_id, mid, data, show):
         config[key] = not bool(config.get(key))
         lr_save_config(config)
         show(
-            lr_menu_text(config, "✅ %s is now %s." % (key, lr_on_off(config.get(key)))),
-            lr_menu_kb(config),
+            lr_menu_text(config, "✅ %s is now %s." % (key, lr_on_off(config.get(key))), uid),
+            lr_menu_kb(config, uid),
         )
         return
 
@@ -1655,7 +1654,7 @@ def handle_callback(cb):
             send(chat_id, text, keyboard)
 
     if data == "lrm:home":
-        show(*lr_screen())
+        show(*screen_home(uid))
         return
     if lr_is_callback(data):
         lr_handle_callback(uid, chat_id, mid, data, show)
@@ -2168,6 +2167,11 @@ class handler(BaseHTTPRequestHandler):
             if (q.get("config") or [""])[0] == "1":
                 cfg = lr_load_config(True)
                 self._send(200, json.dumps(lr_public_config(cfg), ensure_ascii=False))
+                return
+            if (q.get("testmenu") or [""])[0] == "1":
+                config = lr_load_config(True)
+                r = send(admin_first(), lr_menu_text(config, "", admin_first()), lr_menu_kb(config, admin_first()))
+                self._send(200, json.dumps(r, ensure_ascii=False))
                 return
             if (q.get("setup") or [""])[0] == "1":
                 host = (self.headers.get("x-forwarded-host") or self.headers.get("host") or "").split(",")[0].strip()
