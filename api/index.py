@@ -965,6 +965,24 @@ def lr_on_off(v):
     return "ON" if v else "OFF"
 
 
+def lr_verify_key(key, device):
+    config = lr_load_config(True)
+    rec = (config.get("keys") or {}).get(key)
+    if not isinstance(rec, dict):
+        return {"ok": False, "reason": "invalid"}
+    if rec.get("banned"):
+        return {"ok": False, "reason": "banned"}
+    expiry = rec.get("expiry") or 0
+    if expiry and time.time() * 1000 > float(expiry):
+        return {"ok": False, "reason": "expired"}
+    if rec.get("device") and device and rec.get("device") != device:
+        return {"ok": False, "reason": "device"}
+    if not rec.get("device") and device:
+        rec["device"] = device
+        lr_save_config(config)
+    return {"ok": True, "expiry": expiry}
+
+
 def lr_make_key():
     chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     part = lambda: "".join(random.choice(chars) for _ in range(4))
@@ -2141,6 +2159,26 @@ class handler(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
             # API checks pehle: Vercel rewrite root requests ko ?panel=1 deta hai,
             # is liye ?health / ?config / ?codex=state ko panel se pehle handle karna zaroori hai.
+            if (q.get("verify") or [""])[0]:
+                key = (q.get("verify") or [""])[0].strip().upper()
+                device = (q.get("device") or [""])[0].strip()
+                self._send(200, json.dumps(lr_verify_key(key, device), ensure_ascii=False))
+                return
+            if (q.get("config") or [""])[0] == "1":
+                cfg = lr_load_config(True)
+                self._send(200, json.dumps(lr_public_config(cfg), ensure_ascii=False))
+                return
+            if (q.get("setup") or [""])[0] == "1":
+                host = (self.headers.get("x-forwarded-host") or self.headers.get("host") or "").split(",")[0].strip()
+                payload = {
+                    "url": "https://" + host + "/api/index",
+                    "allowed_updates": ["message", "callback_query"],
+                    "drop_pending_updates": False,
+                }
+                if WEBHOOK_SECRET:
+                    payload["secret_token"] = WEBHOOK_SECRET
+                self._send(200, json.dumps(tg("setWebhook", payload), ensure_ascii=False))
+                return
             if "config" in q or parsed.path.rstrip("/").endswith("/config"):
                 app = clean_app((q.get("app") or [DEFAULT_APP])[0])
                 self._send(200, json.dumps(api_config(app), ensure_ascii=False))
@@ -2158,7 +2196,7 @@ class handler(BaseHTTPRequestHandler):
                     return
             self._send(200, json.dumps({
                 "ok": True, "bot": "CODEX KEY SYSTEM", "version": APP_VERSION,
-                "endpoints": ["?config&app=ID", "?codex=state&did=...", "?health"],
+                "endpoints": ["?config&app=ID", "?codex=state&did=...", "?health", "?verify=KEY&device=ID"],
             }, ensure_ascii=False))
         except Exception as exc:
             print("GET error", type(exc).__name__)
