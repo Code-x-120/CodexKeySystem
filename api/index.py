@@ -862,7 +862,8 @@ def main_kb(uid):
         [("🎛 App Control", "m:app:" + app), ("📱 Devices", "m:dev")],
         [("🔑 Keys", "m:keys"), ("📊 Stats", "m:stats")],
         [("🧩 Apps", "m:apps"), ("⚙️ Settings", "m:set")],
-        [("❓ Help", "m:help"), ("🔄 Refresh", "m:home")],
+        [("📱 Login Remote", "lrm:home"), ("❓ Help", "m:help")],
+        [("🔄 Refresh", "m:home")],
     ])
 
 
@@ -885,6 +886,330 @@ def screen_home(uid):
         "Choose a section below."
     ) % (APP_VERSION, esc(app_name(app)), mode_label(cfg), len(devs), active_devs, pending_devs, len(keys), active_keys)
     return text, main_kb(uid)
+
+
+# --------------------------------------------------------------------------
+# CODEX login remote v8 (app API at /api/bot, controls inside this bot)
+# --------------------------------------------------------------------------
+
+LR_OWNER_URL = "https://t.me/Code_x_120"
+LR_PATH = "codex/login"
+LR_DEFAULTS = {
+    "video_url": "https://www.image2url.com/r2/default/videos/1798515815387-15e93261-10d9-4ff8-86e2-f09b281e5390.mp4",
+    "logo_url": "https://files.catbox.moe/g7su2i.png",
+    "announcement": "",
+    "welcome_text": "Welcome to CODEX Assistant",
+    "voice_enabled": True,
+    "voice_text": "Welcome to CODEX Assistant",
+    "login_enabled": True,
+    "locked": False,
+    "lock_text": "CODEX Assistant is locked by the owner.",
+    "maintenance": False,
+    "maintenance_text": "CODEX Assistant is under maintenance. Please try again later.",
+    "force_update": False,
+    "update_url": "",
+    "update_text": "A new version of CODEX Assistant is available. Please update the app.",
+    "latest_version": 0,
+    "channel_url": "https://t.me/codexisgreat",
+    "keys": {},
+}
+LR_PROMPTS = {
+    "video_url": "🎬 Send the new direct MP4 video URL (https://...mp4):",
+    "logo_url": "🖼 Send the new logo image URL (https://...png):",
+    "announcement": "📢 Send the announcement text (send 'off' to disable):",
+    "welcome_text": "👋 Send the welcome toast text:",
+    "voice_text": "🎙 Send the voice welcome message (spoken in English):",
+    "lock_text": "🔒 Send the app lock screen text:",
+    "maintenance_text": "🛠 Send the maintenance screen text:",
+    "update_url": "🔗 Send the update download URL:",
+    "channel_url": "📢 Send your CODEX Telegram channel link (example: https://t.me/CodexChannel):",
+    "update_text": "🔄 Send the force update message text:",
+    "latest_version": "🔢 Send the latest versionCode number (example: 5):",
+    "_genkey": "➕ Send the user's Device ID (shown on the login page, example: CDX-AB12-CD34):",
+    "_genkey_days": "📅 How many days should this key work? Send a number (example: 30):",
+    "_ban": "🚫 Send the key to ban / unban (example: CDX-ABCD-1234):",
+    "_del": "🗑 Send the key to delete permanently:",
+    "_reset": "📱 Send the key whose device should be reset:",
+}
+
+
+def lr_load_config(force=False):
+    if force:
+        _FB_CACHE.pop(LR_PATH, None)
+    saved = fb_get(LR_PATH, {}) or {}
+    config = dict(LR_DEFAULTS)
+    if isinstance(saved, dict):
+        config.update(saved)
+    if not isinstance(config.get("keys"), dict):
+        config["keys"] = {}
+    return config
+
+
+def lr_save_config(config):
+    try:
+        fb_put(LR_PATH, config)
+        return True
+    except Exception as exc:
+        print("LR save error", type(exc).__name__)
+        return False
+
+
+def lr_public_config(config):
+    pub = dict(config)
+    for k in ("_awaiting", "_temp_device", "password", "auth_mode", "keys"):
+        pub.pop(k, None)
+    return pub
+
+
+def lr_on_off(v):
+    return "ON" if v else "OFF"
+
+
+def lr_make_key():
+    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    part = lambda: "".join(random.choice(chars) for _ in range(4))
+    return "CDX-" + part() + "-" + part()
+
+
+def lr_menu_kb(config):
+    rows = [
+        [{"text": "➕ Generate Key (Device ID)", "callback_data": "genkey"},
+         {"text": "📋 List Keys", "callback_data": "listkeys"}],
+        [{"text": "🚫 Ban / Unban Key", "callback_data": "set:_ban"},
+         {"text": "🗑 Delete Key", "callback_data": "set:_del"}],
+        [{"text": "📱 Reset Key Device", "callback_data": "set:_reset"},
+         {"text": "🎬 Change Video URL", "callback_data": "set:video_url"}],
+        [{"text": "🖼 Change Logo URL", "callback_data": "set:logo_url"},
+         {"text": "📢 Announcement", "callback_data": "set:announcement"}],
+        [{"text": "👋 Welcome Toast", "callback_data": "set:welcome_text"},
+         {"text": "🎙 Voice Message", "callback_data": "set:voice_text"}],
+        [{"text": "🔊 Voice Welcome: " + lr_on_off(config.get("voice_enabled")), "callback_data": "toggle:voice_enabled"},
+         {"text": "🔐 Login: " + lr_on_off(config.get("login_enabled")), "callback_data": "toggle:login_enabled"}],
+        [{"text": "🔒 App Lock: " + lr_on_off(config.get("locked")), "callback_data": "toggle:locked"},
+         {"text": "✏️ Lock Text", "callback_data": "set:lock_text"}],
+        [{"text": "🛠 Maintenance: " + lr_on_off(config.get("maintenance")), "callback_data": "toggle:maintenance"},
+         {"text": "✏️ Maintenance Text", "callback_data": "set:maintenance_text"}],
+        [{"text": "🔄 Force Update: " + lr_on_off(config.get("force_update")), "callback_data": "toggle:force_update"},
+         {"text": "🔗 Update URL", "callback_data": "set:update_url"}],
+        [{"text": "✏️ Update Text", "callback_data": "set:update_text"},
+         {"text": "🔢 Latest Version: " + str(config.get("latest_version", 0)), "callback_data": "set:latest_version"}],
+        [{"text": "📢 Channel URL (Get Access)", "callback_data": "set:channel_url"},
+         {"text": "📊 Show Full Config", "callback_data": "show"}],
+    ]
+    if config.get("channel_url"):
+        rows.append([
+            {"text": "📢 CODEX Channel", "url": config.get("channel_url")},
+            {"text": "👤 Owner", "url": LR_OWNER_URL},
+        ])
+    else:
+        rows.append([{"text": "👤 Owner", "url": LR_OWNER_URL}])
+    return rows
+
+
+def lr_menu_text(config, note=""):
+    text = ((note + "\n\n") if note else "") + (
+        "🤖 <b>CODEX LOGIN REMOTE CONTROL v8</b>\n"
+        "Everything you change here updates in the app instantly.\n\n"
+        "🔑 Online Key System: <b>ACTIVE</b> (no offline password)\n"
+        "🔑 Keys: %d | 🔒 Lock: %s | 🔄 Force Update: %s (v%s)\n"
+        "👤 Owner: <a href=\"%s\">@Code_x_120</a>"
+        % (
+            len(config.get("keys") or {}),
+            lr_on_off(config.get("locked")),
+            lr_on_off(config.get("force_update")),
+            config.get("latest_version", 0),
+            LR_OWNER_URL,
+        )
+    )
+    return text
+
+
+def lr_send_menu(chat_id, config, note=""):
+    return send(chat_id, lr_menu_text(config, note), lr_menu_kb(config))
+
+
+def lr_screen():
+    config = lr_load_config(True)
+    return lr_menu_text(config), lr_menu_kb(config)
+
+
+def lr_is_callback(data):
+    return data in ("genkey", "listkeys", "show") or data.startswith("set:") or data.startswith("toggle:")
+
+
+def lr_handle_callback(uid, chat_id, mid, data, show):
+    config = lr_load_config(True)
+    if data == "genkey":
+        ask(uid, "lr:_genkey", LR_PROMPTS["_genkey"])
+        return
+    if data == "listkeys":
+        keys = config.get("keys") or {}
+        if not keys:
+            text = "🔑 No keys yet. Tap Generate Key."
+        else:
+            lines = []
+            for k, rec in keys.items():
+                if not isinstance(rec, dict):
+                    rec = {}
+                exp = as_int(rec.get("expiry"), 0)
+                lines.append(
+                    "<code>%s</code> | %s | Expires: %s | Device: %s"
+                    % (
+                        esc(k),
+                        "🚫 BANNED" if rec.get("banned") else "✅ Active",
+                        esc(expiry_label(exp)),
+                        esc(rec.get("device") or "Not set"),
+                    )
+                )
+            text = "🔑 <b>All Keys</b>\n" + "\n".join(lines)
+        show(text, lr_menu_kb(config))
+        return
+    if data == "show":
+        show(
+            "📊 <b>Current Config</b>\n<pre>"
+            + esc(json.dumps(lr_public_config(config), indent=2, ensure_ascii=False))
+            + "</pre>",
+            lr_menu_kb(config),
+        )
+        return
+    if data.startswith("set:"):
+        field = data[4:]
+        if field in LR_PROMPTS:
+            ask(uid, "lr:" + field, LR_PROMPTS[field])
+        return
+    if data.startswith("toggle:"):
+        key = data[7:]
+        config[key] = not bool(config.get(key))
+        lr_save_config(config)
+        show(
+            lr_menu_text(config, "✅ %s is now %s." % (key, lr_on_off(config.get(key)))),
+            lr_menu_kb(config),
+        )
+        return
+
+
+def lr_handle_pending(uid, action, text, data):
+    if action == "_genkey":
+        device_id = text.strip().upper()
+        if not re.match(r"^CDX-[A-Z0-9]{4}-[A-Z0-9]{4}$", device_id):
+            pending_set(uid, "lr:_genkey")
+            send(
+                uid,
+                "❌ Wrong Device ID format. It looks like CDX-AB12-CD34 (shown on the user's login page). Send it again:",
+                kb([[("❌ Cancel", "a:cancel")]]),
+            )
+            return
+        pending_set(uid, "lr:_genkey_days", data=device_id)
+        send(
+            uid,
+            "📱 Device ID: <code>%s</code>\n%s" % (esc(device_id), LR_PROMPTS["_genkey_days"]),
+            kb([[("❌ Cancel", "a:cancel")]]),
+        )
+        return
+
+    config = lr_load_config(True)
+
+    if action == "_genkey_days":
+        try:
+            days = int(text.strip())
+        except Exception:
+            days = 0
+        if days <= 0:
+            pending_set(uid, "lr:_genkey_days", data=data)
+            send(
+                uid,
+                "❌ Send a valid number of days, example: 30",
+                kb([[("❌ Cancel", "a:cancel")]]),
+            )
+            return
+        keys = config.get("keys") or {}
+        key = lr_make_key()
+        while key in keys:
+            key = lr_make_key()
+        now = now_ms()
+        keys[key] = {
+            "expiry": now + days * 86400000,
+            "device": data.upper(),
+            "banned": False,
+            "created": now,
+        }
+        config["keys"] = keys
+        lr_save_config(config)
+        lr_send_menu(
+            uid,
+            config,
+            "✅ Key created for Device ID <code>%s</code> (%d days):\n<code>%s</code>\n"
+            "This key works ONLY on that device. Fake keys never work." % (esc(data), days, esc(key)),
+        )
+        return
+
+    if action in ("_ban", "_del", "_reset"):
+        key = text.strip().upper()
+        keys = config.get("keys") or {}
+        if key not in keys and action != "_del":
+            lr_send_menu(uid, config, "❌ Key not found: <code>%s</code>" % esc(key))
+            return
+        if key not in keys:
+            lr_send_menu(uid, config, "❌ Key not found: <code>%s</code>" % esc(key))
+            return
+        rec = keys[key]
+        if not isinstance(rec, dict):
+            rec = {}
+            keys[key] = rec
+        if action == "_ban":
+            rec["banned"] = not bool(rec.get("banned"))
+        elif action == "_del":
+            del keys[key]
+        elif action == "_reset":
+            rec["device"] = ""
+        config["keys"] = keys
+        lr_save_config(config)
+        lr_send_menu(uid, config, "✅ Done for key <code>%s</code>." % esc(key))
+        return
+
+    if action in ("video_url", "logo_url", "update_url", "channel_url") and not re.match(
+        r"^https?://", text.strip(), re.I
+    ):
+        pending_set(uid, "lr:" + action)
+        send(
+            uid,
+            "❌ That is not a valid URL. Send a link starting with https://",
+            kb([[("❌ Cancel", "a:cancel")]]),
+        )
+        return
+
+    if action == "latest_version":
+        try:
+            v = int(text.strip())
+        except Exception:
+            v = -1
+        if v < 0:
+            pending_set(uid, "lr:" + action)
+            send(
+                uid,
+                "❌ Send a number, example: 5",
+                kb([[("❌ Cancel", "a:cancel")]]),
+            )
+            return
+        config["latest_version"] = v
+    elif action == "announcement" and text.strip().lower() == "off":
+        config["announcement"] = ""
+    elif action in LR_DEFAULTS and action != "keys":
+        config[action] = text.strip()
+    else:
+        lr_send_menu(uid, config, "❌ Unknown setting.")
+        return
+
+    ok = lr_save_config(config)
+    lr_send_menu(
+        uid,
+        config,
+        (
+            "✅ <b>%s</b> updated! The app will use the new value on next open." % esc(action)
+            if ok
+            else "❌ Save failed. Please try again."
+        ),
+    )
 
 
 def screen_apps(uid):
@@ -1040,6 +1365,8 @@ def screen_help(uid):
         "/keys · /genkey DID [days|date] · /genlist [count] [days]\n"
         "/keyinfo KEY · /revoke KEY · /unbind KEY · /extend KEY days\n"
         "/enable KEY · /disable KEY\n\n"
+        "<b>Login Remote (CODEX login popup)</b>\n"
+        "/remote · /loginremote\n\n"
         "<b>System</b>\n"
         "/stats · /health · /webhook · /setwebhook URL · /delwebhook\n"
         "/logs · /broadcast TEXT · /menu"
@@ -1109,8 +1436,12 @@ def handle_pending(uid, text):
     if not action:
         return False
     data = str(p.get("data") or "")
-    app = clean_app(data) if data else current_app(uid)
     pending_clear(uid)
+    if action.startswith("lr:"):
+        lr_handle_pending(uid, action[3:], text, data)
+        return True
+
+    app = clean_app(data) if data else current_app(uid)
 
     if action == "title":
         save_config(app, {"title": short(text, 60)})
@@ -1303,6 +1634,13 @@ def handle_callback(cb):
                 send(chat_id, text, keyboard)
         else:
             send(chat_id, text, keyboard)
+
+    if data == "lrm:home":
+        show(*lr_screen())
+        return
+    if lr_is_callback(data):
+        lr_handle_callback(uid, chat_id, mid, data, show)
+        return
 
     if data == "m:home" or data == "m:menu":
         show(*screen_home(uid))
@@ -1513,6 +1851,9 @@ def handle_command(uid, chat_id, text):
         send(chat_id, admin_denied(uid))
         return True
 
+    if cmd in ("remote", "loginremote"):
+        lr_send_menu(chat_id, lr_load_config(True))
+        return True
     if cmd in ("start", "menu"):
         send(chat_id, *screen_home(uid))
     elif cmd == "help":
