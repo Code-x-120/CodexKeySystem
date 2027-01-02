@@ -10,8 +10,7 @@
         ".write": false,
         "$app": {
           ".validate": "$app.matches(/^[a-z0-9_-]{1,32}$/)"
-        },
-        "\".read\"": false
+        }
       },
       "login": {
         ".read": false,

@@ -5,10 +5,11 @@ merge kiya gaya hai. Ek hi Firebase tree, ek hi Telegram bot, ek hi web panel,
 aur har injected app par poora control.
 
 ```
-App  ──►  DEX modules  ──►  Firebase  ◄──  Telegram bot
-                              ▲
-                              └──────────  Key Studio panel
+Android app ──► Vercel API ──► Firebase  ◄──  Telegram bot / panel
 ```
+
+> Authoritative client: CODEX Android (`com.codex.assistant`, native Kotlin).
+> Purane DEX/Smali hook files `_legacy/` me quarantine hain — unhe edit na karo.
 
 - **Ek key = ek device.** Panel, bot aur login DEX teeno `maxDevices = 1`
   enforce karte hain.
@@ -27,12 +28,10 @@ App  ──►  DEX modules  ──►  Firebase  ◄──  Telegram bot
 |---|---|
 | `api/index.py` | Unified Telegram bot + app API (stdlib only) |
 | `panel/index.html` | Key Studio web panel (single file) |
-| `dex/classes_login.dex` | Login module — Firebase licence + one-device binding |
-| `dex/classes_verify.dex` | Verify module — device approval / block / expiry |
-| `dex/classes_toast.dex` | Toast module — dialog, announcement, force update |
-| `assets/codex_firebase_url.txt` | Login DEX ka Firebase base URL |
-| `assets/codex_verify.json` | Verify DEX ka host, secret, logo, hours |
-| `hooks/*.txt` | Smali hook lines (login / verify / toast) |
+| `_legacy/dex/*.dex` | LEGACY (quarantined) — purane DEX modules |
+| `_legacy/hooks/*.txt` | LEGACY (quarantined) — purane Smali hook lines |
+| `assets/codex_firebase_url.txt` | Legacy Firebase base URL reference |
+| `assets/codex_verify.json` | Legacy host/logo config placeholder |
 | `vercel.json` | Vercel routes + function settings |
 | `config.env.example` | Environment variables ka sample |
 | `firebase.rules.json` | Firebase rules (codex tree only) |
@@ -46,12 +45,17 @@ App  ──►  DEX modules  ──►  Firebase  ◄──  Telegram bot
 2. Database URL copy karo, misal:
    `https://codexassistant-86de8-default-rtdb.firebaseio.com`
 3. `assets/codex_firebase_url.txt` me sirf wahi base URL likho.
-4. Rules ke liye `firebase.rules.json` paste karo. Ye `codex` tree ko open
-   rakhta hai (DEX bina login ke REST use karta hai) aur baqi tree block karta
-   hai.
+4. Vercel env me `FIREBASE_SECRET` (Firebase Console → Project settings →
+   Service accounts → Database secrets / legacy token) set karo. Backend isi se
+   authenticated REST calls karta hai.
+5. Rules deploy karo: `firebase.rules.json` deny-by-default hai (sirf
+   `codex/apps` public read; baqi sab server-only). Vercel par admin endpoint se
+   apply kar sakte ho:
+   `GET /api/bot?rules=apply&secret=<KEY_SECRET>` (dry-run: `?rules=dryrun`).
+   Ya Firebase Console → Realtime Database → Rules me paste karo.
 
-> DEX modules Firebase Auth nahi karte, is liye `codex` tree public rehna
-> zaroori hai. Panel URL ko private rakho aur `WEBHOOK_SECRET` zaroor lagao.
+> `FIREBASE_SECRET` ke bagair deny-by-default rules lagane se bot/panel band ho
+> jayenge. Pehle env set karo, phir rules apply karo.
 
 ---
 
@@ -63,16 +67,18 @@ App  ──►  DEX modules  ──►  Firebase  ◄──  Telegram bot
    - `BOT_TOKEN`
    - `ADMIN_IDS`
    - `FIREBASE_URL`
+   - `FIREBASE_SECRET` (required for private rules)
    - `SUPPORT_URL`
-   - `KEY_SECRET` (wahi jo `codex_verify.json` me hai)
+   - `KEY_SECRET` (admin/migrate/rules secret)
+   - `WEBHOOK_SECRET` (Telegram webhook secret; unset ho to `KEY_SECRET` fallback)
 3. Deploy karo.
-4. Webhook ek baar set karo:
+4. Webhook ek baar set karo (secret bhi set hota hai):
 
 ```
-https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<HOST>/api/index
+https://<HOST>/api/bot?setup=1&secret=<KEY_SECRET>
 ```
 
-Agar `WEBHOOK_SECRET` set kiya hai to:
+Ya manually:
 
 ```
 https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<HOST>/api/index&secret_token=<SECRET>
@@ -185,19 +191,21 @@ App har 20 second me config leta hai, is liye button dabane ke baad
 /logs  /broadcast TEXT  /menu  /help
 ```
 
-Key format: `CDX-XXXXXXXX-XXXXXXXXXXXX` (3 parts: `CDX`, 8 chars, 12 chars).
+Key format: naya `CDX-XXXX-XXXX`; purana `CDX-XXXXXXXX-XXXXXXXXXXXX` bhi valid hai.
 
 ---
 
 ## 7. Security
 
 - `config.env` kabhi GitHub par commit na karo — `.gitignore` me hai.
-- `WEBHOOK_SECRET` set karo, warna koi bhi fake update POST kar sakta hai.
-- Firebase `codex` tree open hai (DEX requirement). Is liye:
-  - panel URL ko public mat karo,
-  - `ADMIN_IDS` sirf apni ID rakho,
-  - keys aur device IDs kisi ke sath share na karo.
-- Bot token leak ho jaye to BotFather se revoke karke naya lagao.
+- `WEBHOOK_SECRET` set karo (unset ho to backend `KEY_SECRET` fallback use karta
+  hai; dono khali hon to webhook POST 403 reject hota hai).
+- `FIREBASE_SECRET` set karke `firebase.rules.json` apply karo. Deny-by-default
+  rules ke baad sirf Vercel backend (secret ke sath) DB access kar sakta hai.
+- Admin endpoints (`?setup=1`, `?migrate=`, `?rules=`, `?envcheck=1`,
+  `?rollback=`) sab `secret=<KEY_SECRET>` mangte hain.
+- Panel URL ko public mat karo, `ADMIN_IDS` sirf apni ID rakho, keys/device IDs
+  share na karo. Bot token leak ho to BotFather se revoke karo.
 
 ---
 

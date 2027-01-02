@@ -13,15 +13,22 @@ Ye guide sirf setup steps ke liye hai. Features aur commands `README.md` me hain
 BOT_TOKEN=...
 ADMIN_IDS=...
 FIREBASE_URL=https://...firebaseio.com
+FIREBASE_SECRET=...       # Firebase legacy database secret (private rules ke liye)
 SUPPORT_URL=https://t.me/...
-KEY_SECRET=
-WEBHOOK_SECRET=...        # optional, recommended
+KEY_SECRET=...            # admin/migrate/rules secret
+WEBHOOK_SECRET=...        # optional; unset ho to KEY_SECRET fallback
 ```
 
-3. Deploy hone ke baad webhook:
+3. Deploy hone ke baad webhook (secret ke sath):
 
 ```
-https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<HOST>/api/index
+https://<HOST>/api/bot?setup=1&secret=<KEY_SECRET>
+```
+
+Ya manually:
+
+```
+https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<HOST>/api/index&secret_token=<SECRET>
 ```
 
 4. Bot me `/id` bhejo, apni ID `ADMIN_IDS` me add karo, redeploy karo.
@@ -29,14 +36,17 @@ https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<HOST>/api/index
 
 ---
 
-## B. APK me DEX + assets
+## B. LEGACY: APK me DEX + assets (quarantined)
+
+> CODEX Android app ab native Kotlin auth gate use karta hai. Ye steps sirf
+> purane DEX integration ke liye hain (`_legacy/` folder).
 
 ### B1. Files
 
 ```
-dex/classes_login.dex    -> classes2.dex
-dex/classes_verify.dex   -> classes3.dex
-dex/classes_toast.dex    -> classes4.dex
+_legacy/dex/classes_login.dex    -> classes2.dex
+_legacy/dex/classes_verify.dex   -> classes3.dex
+_legacy/dex/classes_toast.dex    -> classes4.dex
 assets/codex_firebase_url.txt
 assets/codex_verify.json
 ```
@@ -53,9 +63,9 @@ apktool d app.apk -o work
 ### B3. DEX copy
 
 ```bash
-cp dex/classes_login.dex  work/classes2.dex
-cp dex/classes_verify.dex work/classes3.dex
-cp dex/classes_toast.dex  work/classes4.dex
+cp _legacy/dex/classes_login.dex  work/classes2.dex
+cp _legacy/dex/classes_verify.dex work/classes3.dex
+cp _legacy/dex/classes_toast.dex  work/classes4.dex
 ```
 
 ### B4. Assets copy
@@ -149,11 +159,20 @@ Install se pehle purana app uninstall karna better hai (signature mismatch).
 
 ## E. Firebase rules
 
-`firebase.rules.json` ko Realtime Database → Rules me paste karo. Ye sirf
-`codex` tree open karta hai. DEX unauthenticated REST use karta hai, is liye
-`codex` tree open rehna zaroori hai.
+`firebase.rules.json` deny-by-default hai: sirf `codex/apps` public read hai,
+baqi sab paths server-only (Vercel backend `FIREBASE_SECRET` se access karta
+hai).
 
-Agar aur security chahiye to DEX me Firebase Auth add karna padega — ye kit
-uske bagair kaam karti hai.
+Apply karne se PEHLE Vercel env me `FIREBASE_SECRET` set karke redeploy karo.
+Phir:
+
+```
+https://<HOST>/api/bot?rules=dryrun&secret=<KEY_SECRET>   # check
+https://<HOST>/api/bot?rules=apply&secret=<KEY_SECRET>    # live apply
+https://<HOST>/api/bot?envcheck=1&secret=<KEY_SECRET>     # env presence
+```
+
+Ya Firebase Console → Realtime Database → Rules me `firebase.rules.json` paste
+karo.
 
 > `WEBHOOK_SECRET` is required for Telegram webhook auth. If it is not set, the backend uses `KEY_SECRET` as the webhook secret; if neither is set, webhook POSTs are rejected (403).
