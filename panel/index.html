@@ -207,6 +207,8 @@ dialog::backdrop{background:rgba(2,6,16,.78);backdrop-filter:blur(4px)}
       <a href="#keys">Keys</a>
       <a href="#devices">Devices</a>
       <a href="#apps">Apps</a>
+      <a href="#remote">Remote Login</a>
+      <a href="#stats">Stats &amp; Logs</a>
     </nav>
     <span class="status" id="status"><i></i>CONNECTING</span>
   </header>
@@ -241,6 +243,11 @@ dialog::backdrop{background:rgba(2,6,16,.78);backdrop-filter:blur(4px)}
         <input id="firebaseUrl" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" autocomplete="url" required>
         <div class="hint">Base URL only — no <code>/codex/...</code> and no <code>.json</code>.</div>
       </div>
+      <div class="field">
+        <label>DATABASE SECRET / ACCESS TOKEN (OPTIONAL)</label>
+        <input id="fbSecret" type="password" placeholder="Only needed when rules are private" autocomplete="off">
+        <div class="hint">Kept in this tab only (sessionStorage). Never written to Firebase.</div>
+      </div>
       <button class="btn primary" type="submit">Save &amp; connect</button>
     </form>
   </section>
@@ -248,8 +255,14 @@ dialog::backdrop{background:rgba(2,6,16,.78);backdrop-filter:blur(4px)}
   <div class="grid" style="margin-top:18px">
     <section class="card" id="keys">
       <div class="card-head">
-        <div><h2>Licence keys</h2><p class="sub">Every key is limited to one device.</p></div>
+        <div><h2>Keys</h2><p class="sub">Unified licence + Login Remote keys.</p></div>
         <button class="mini" id="refreshBtn">Refresh</button>
+      </div>
+      <div class="tabs" id="keyFilters" style="margin-bottom:10px">
+        <button class="tab on" data-filter="all" type="button">All</button>
+        <button class="tab" data-filter="licence" type="button">Licence</button>
+        <button class="tab" data-filter="login" type="button">Login</button>
+        <button class="tab" data-filter="bound" type="button">Device-Bound</button>
       </div>
       <input class="search" id="search" placeholder="Search key, label or device">
       <div class="list" id="keyList"><div class="empty">Connect Firebase to load keys.</div></div>
@@ -309,9 +322,29 @@ dialog::backdrop{background:rgba(2,6,16,.78);backdrop-filter:blur(4px)}
   <section class="card" id="apps" style="margin-top:18px">
     <div class="card-head">
       <div><h2>App control</h2><p class="sub">Per-app dialog, announcement and force-update rules.</p></div>
-      <button class="mini" id="refreshApps">Refresh</button>
+      <div class="actions">
+        <button class="mini" id="defaultAppsBtn" type="button">Default Apps</button>
+        <button class="mini" id="refreshApps">Refresh</button>
+      </div>
     </div>
     <div id="appList"><div class="empty">Connect Firebase to load apps.</div></div>
+  </section>
+
+  <section class="card" id="remote" style="margin-top:18px">
+    <div class="card-head">
+      <div><h2>Remote Login</h2><p class="sub">Live CODEX Login Remote config from <code>codex/login</code>.</p></div>
+      <button class="mini" id="refreshRemote">Refresh</button>
+    </div>
+    <div id="remoteConfig"><div class="empty">Connect Firebase to load config.</div></div>
+  </section>
+
+  <section class="card" id="stats" style="margin-top:18px">
+    <div class="card-head">
+      <div><h2>Stats &amp; Logs</h2><p class="sub">Computed live from records; event metadata only.</p></div>
+      <button class="mini" id="refreshStats">Refresh</button>
+    </div>
+    <div id="statsBox"></div>
+    <div class="list" id="logList" style="margin-top:12px"></div>
   </section>
 
   <footer class="foot">
@@ -334,6 +367,10 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const DB_KEY = 'codex_firebase_url';
 let db = localStorage.getItem(DB_KEY) || '';
 let keys = {}, devices = {}, apps = {}, blocks = {};
+let loginCfg = {}, canonical = {}, events = {};
+let keyFilter = 'all';
+const AUTH_KEY = 'codex_fb_auth';
+let fbAuth = sessionStorage.getItem(AUTH_KEY) || '';
 let mode = 'random', timer = null;
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -362,7 +399,10 @@ function baseUrl() {
   if (!db) throw new Error('Add your Firebase database URL first');
   return db.replace(/\/+$/, '');
 }
-function path(p) { return baseUrl() + '/' + String(p).replace(/^\/+|\/+$/g, '') + '.json'; }
+function path(p) {
+  const base = baseUrl() + '/' + String(p).replace(/^\/+|\/+$/g, '') + '.json';
+  return fbAuth ? base + '?auth=' + encodeURIComponent(fbAuth) : base;
+}
 
 async function read(p) {
   const r = await fetch(path(p), {headers:{'X-Firebase-ETag':'true'}, cache:'no-store'});
@@ -423,18 +463,24 @@ async function refreshAll() {
     return false;
   }
   try {
-    const [k, d, a, b] = await Promise.all([
-      read('codex/licenses'), read('codex/devices'), read('codex/apps'), read('codex/blocks')
+    const [k, d, a, b, lr, canon, ev] = await Promise.all([
+      read('codex/licenses'), read('codex/devices'), read('codex/apps'), read('codex/blocks'),
+      read('codex/login'), read('codex/keys'), read('codex/events')
     ]);
     keys = k[0] || {};
     devices = d[0] || {};
     apps = a[0] || {};
     blocks = b[0] || {};
+    loginCfg = lr[0] || {};
+    canonical = canon[0] || {};
+    events = ev[0] || {};
     setStatus('ok', 'FIREBASE LIVE');
     renderKeys();
     renderDevices();
     renderApps();
+    renderRemote();
     renderStats();
+    renderLogs();
     return true;
   } catch (e) {
     setStatus('bad', 'CONNECTION FAILED');
@@ -443,12 +489,84 @@ async function refreshAll() {
   }
 }
 
+function unifiedEntries() {
+  const map = new Map();
+  Object.entries(keys || {}).forEach(([k, v]) => {
+    if (!v || typeof v !== 'object') return;
+    const devs = Object.keys(v.devices || {});
+    map.set(String(k).toUpperCase(), {
+      key: k, kind: 'licence', rec: v, source: 'licence',
+      device: devs[0] || '', status: keyState(v), bound: devs.length > 0
+    });
+  });
+  Object.entries((loginCfg && loginCfg.keys) || {}).forEach(([k, v]) => {
+    if (!v || typeof v !== 'object') return;
+    const up = String(k).toUpperCase();
+    if (map.has(up)) return;
+    const expired = num(v.expiry) && num(v.expiry) <= Date.now();
+    const st = v.banned ? 'banned' : expired ? 'expired' : 'active';
+    map.set(up, {
+      key: k, kind: 'login', rec: v, source: 'login',
+      device: v.device || '', status: st, bound: !!v.device
+    });
+  });
+  Object.entries(canonical || {}).forEach(([k, v]) => {
+    if (!v || typeof v !== 'object') return;
+    const up = String(k).toUpperCase();
+    if (!map.has(up)) {
+      map.set(up, {
+        key: k, kind: v.kind || 'licence', rec: v, source: 'canonical',
+        device: v.device_id || '', status: v.status || 'active', bound: !!v.device_id
+      });
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => num(b.rec.createdAt || b.rec.created || b.rec.created_at) - num(a.rec.createdAt || a.rec.created || a.rec.created_at));
+}
+
 function renderStats() {
-  const all = Object.values(keys).filter(v => v && typeof v === 'object');
+  const all = unifiedEntries();
+  const licence = all.filter(x => x.kind === 'licence');
+  const login = all.filter(x => x.kind === 'login');
+  const bound = all.filter(x => x.bound);
   $('#totalKeys').textContent = all.length;
-  $('#activeKeys').textContent = all.filter(active).length;
-  $('#boundDevices').textContent = all.reduce((n, v) => n + Object.keys(v.devices || {}).length, 0);
+  $('#activeKeys').textContent = all.filter(x => x.status === 'active').length;
+  $('#boundDevices').textContent = bound.length;
   $('#blockedDevices').textContent = Object.keys(blocks || {}).length;
+  const box = $('#statsBox');
+  if (box) {
+    box.innerHTML = `<div class="keyrow"><div class="keymain"><b>${all.length} total keys</b><small>${licence.length} licence · ${login.length} login · ${bound.length} device-bound · ${all.filter(x => x.status === 'active').length} active</small></div></div>
+      <div class="keyrow"><div class="keymain"><b>${Object.keys(devices || {}).length} devices</b><small>${Object.keys(blocks || {}).length} blocked · ${Object.keys(apps || {}).length} apps</small></div></div>`;
+  }
+}
+
+function renderLogs() {
+  const box = $('#logList');
+  if (!box) return;
+  const rows = Object.values(events || {}).filter(v => v && typeof v === 'object')
+    .sort((a, b) => num(b.at) - num(a.at)).slice(0, 30);
+  box.innerHTML = rows.length ? rows.map(v => `<div class="keyrow"><div class="keymain"><b>${esc(v.kind || '?')}</b><small>${esc(v.did || v.key || v.app || '')} · ${esc(ago(num(v.at)))}</small></div></div>`).join('')
+    : '<div class="empty">No events yet.</div>';
+}
+
+function renderRemote() {
+  const box = $('#remoteConfig');
+  if (!box) return;
+  if (!loginCfg || !Object.keys(loginCfg).length) { box.innerHTML = '<div class="empty">No Remote Login config yet.</div>'; return; }
+  const cfg = loginCfg;
+  const flag = (id, label, val) => `<button class="mini" data-rt="${id}">${label}: ${val ? 'ON' : 'OFF'}</button>`;
+  box.innerHTML = `<div class="field"><label>STATUS</label><div>Login ${cfg.login_enabled ? 'ON' : 'OFF'} · App Lock ${cfg.locked ? 'ON' : 'OFF'} · Maintenance ${cfg.maintenance ? 'ON' : 'OFF'} · Force Update ${cfg.force_update ? 'ON' : 'OFF'}</div></div>
+    <div class="field"><label>VERSIONS</label><div>Latest: ${esc(cfg.latest_version ?? 0)} · Min supported: ${esc(cfg.min_supported_version ?? 0)}</div></div>
+    <div class="field"><label>UPDATE URL</label><div><code>${esc(cfg.update_url || '—')}</code></div></div>
+    <div class="field"><label>ANNOUNCEMENT</label><div>${esc(cfg.announcement || '—')}</div></div>
+    <div class="actions">
+      ${flag('login_enabled', 'Login', !!cfg.login_enabled)}
+      ${flag('locked', 'App Lock', !!cfg.locked)}
+      ${flag('maintenance', 'Maintenance', !!cfg.maintenance)}
+      ${flag('force_update', 'Force Update', !!cfg.force_update)}
+      ${flag('voice_enabled', 'Voice', !!cfg.voice_enabled)}
+      <button class="mini" data-rs="min_supported_version">Set min version</button>
+      <button class="mini" data-rs="update_url">Set update URL</button>
+    </div>`;
 }
 
 function keyState(v) {
@@ -459,27 +577,31 @@ function keyState(v) {
 
 function renderKeys() {
   const q = ($('#search').value || '').trim().toLowerCase();
-  const items = Object.entries(keys)
-    .filter(([, v]) => v && typeof v === 'object')
-    .sort((a, b) => num(b[1].createdAt) - num(a[1].createdAt))
-    .filter(([k, v]) => (k + ' ' + (v.label || '') + ' ' + Object.keys(v.devices || {}).join(' ')).toLowerCase().includes(q));
+  const items = unifiedEntries().filter(x =>
+    (keyFilter === 'all' || x.kind === keyFilter || (keyFilter === 'bound' && x.bound)) &&
+    (x.key + ' ' + (x.rec.label || '') + ' ' + x.device).toLowerCase().includes(q)
+  );
   if (!items.length) {
     $('#keyList').innerHTML = '<div class="empty"><b>No keys found</b>Generate the first device-bound key.</div>';
     return;
   }
-  $('#keyList').innerHTML = items.map(([k, v]) => {
-    const st = keyState(v);
-    const n = Object.keys(v.devices || {}).length;
+  $('#keyList').innerHTML = items.map(({key: k, kind, rec: v, device, status: st}) => {
+    const cls = st === 'active' ? 'ok' : st === 'expired' || st === 'banned' ? 'warn' : 'bad';
+    const expiry = kind === 'login' ? v.expiry : v.expiresAt;
+    const actions = kind === 'login'
+      ? `<button class="mini" data-la="copy" data-k="${esc(k)}">Copy</button>
+         <button class="mini" data-la="ban" data-k="${esc(k)}">${v.banned ? 'Unban' : 'Ban'}</button>
+         <button class="mini" data-la="reset" data-k="${esc(k)}">Reset Device</button>
+         <button class="mini danger" data-la="delete" data-k="${esc(k)}">Delete</button>`
+      : `<button class="mini" data-a="copy" data-k="${esc(k)}">Copy</button>
+         <button class="mini" data-a="toggle" data-k="${esc(k)}">${v.enabled ? 'Disable' : 'Enable'}</button>
+         <button class="mini" data-a="unbind" data-k="${esc(k)}">Unbind</button>
+         <button class="mini danger" data-a="delete" data-k="${esc(k)}">Delete</button>`;
     return `<div class="keyrow">
-      <div class="keyicon">◇</div>
-      <div class="keymain"><b>${esc(k)}</b><small>${n}/${num(v.maxDevices) || 1} device · ${esc(fmtDate(v.expiresAt))} · ${esc(v.label || 'Device-bound')}</small></div>
-      <span class="badge ${st === 'active' ? 'ok' : st === 'expired' ? 'warn' : 'bad'}">${st.toUpperCase()}</span>
-      <div class="actions">
-        <button class="mini" data-a="copy" data-k="${esc(k)}">Copy</button>
-        <button class="mini" data-a="toggle" data-k="${esc(k)}">${v.enabled ? 'Disable' : 'Enable'}</button>
-        <button class="mini" data-a="unbind" data-k="${esc(k)}">Unbind</button>
-        <button class="mini danger" data-a="delete" data-k="${esc(k)}">Delete</button>
-      </div>
+      <div class="keyicon">${kind === 'login' ? '◈' : '◇'}</div>
+      <div class="keymain"><b>${esc(k)}</b><small>${kind.toUpperCase()} · ${esc(device || 'unbound')} · ${esc(fmtDate(expiry))} · ${esc(v.label || (kind === 'login' ? 'Login Remote' : 'Licence'))}</small></div>
+      <span class="badge ${cls}">${esc(String(st).toUpperCase())}</span>
+      <div class="actions">${actions}</div>
     </div>`;
   }).join('');
 }
@@ -648,9 +770,52 @@ function showDevice(id) {
 }
 
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-a],[data-da],[data-pa]');
+  const b = e.target.closest('[data-a],[data-la],[data-da],[data-pa],[data-rt],[data-rs],[data-filter]');
   if (!b) return;
   try {
+    if (b.dataset.filter) {
+      keyFilter = b.dataset.filter;
+      $$('#keyFilters .tab').forEach(t => t.classList.toggle('on', t === b));
+      renderKeys();
+      return;
+    }
+    if (b.dataset.rt) {
+      const field = b.dataset.rt;
+      const next = !(loginCfg || {})[field];
+      await write('codex/login', {[field]: next}, 'PATCH');
+      note(field + ' → ' + (next ? 'ON' : 'OFF'));
+      await refreshAll();
+      return;
+    }
+    if (b.dataset.rs) {
+      const field = b.dataset.rs;
+      const cur = field === 'min_supported_version' ? (loginCfg.min_supported_version ?? 0) : (loginCfg.update_url ?? '');
+      const val = prompt('New value for ' + field + ':', String(cur));
+      if (val === null) return;
+      const body = field === 'min_supported_version' ? {min_supported_version: parseInt(val, 10) || 0} : {update_url: val.trim()};
+      await write('codex/login', body, 'PATCH');
+      note(field + ' updated');
+      await refreshAll();
+      return;
+    }
+    if (b.dataset.la) {
+      const k = b.dataset.k;
+      if (b.dataset.la === 'copy') return copy(k);
+      await modify('codex/login', cfg => {
+        cfg = cfg || {};
+        cfg.keys = cfg.keys || {};
+        const rec = cfg.keys[k];
+        if (!rec) throw new Error('Key not found');
+        if (b.dataset.la === 'delete') { delete cfg.keys[k]; return cfg; }
+        if (b.dataset.la === 'ban') rec.banned = !rec.banned;
+        if (b.dataset.la === 'reset') rec.device = '';
+        rec.updated_at = Date.now();
+        return cfg;
+      });
+      note('Login key updated');
+      await refreshAll();
+      return;
+    }
     if (b.dataset.a) {
       const k = b.dataset.k;
       if (b.dataset.a === 'copy') return copy(k);
@@ -698,6 +863,8 @@ $('#connectForm').onsubmit = async e => {
   try {
     db = normalizeDatabase($('#firebaseUrl').value);
     localStorage.setItem(DB_KEY, db);
+    fbAuth = ($('#fbSecret').value || '').trim();
+    if (fbAuth) sessionStorage.setItem(AUTH_KEY, fbAuth); else sessionStorage.removeItem(AUTH_KEY);
     $('#firebaseUrl').value = db;
     note('Firebase connected');
     await refreshAll();
@@ -710,12 +877,22 @@ $('#search').oninput = renderKeys;
 $('#refreshBtn').onclick = refreshAll;
 $('#refreshDevices').onclick = refreshAll;
 $('#refreshApps').onclick = refreshAll;
+$('#refreshRemote').onclick = refreshAll;
+$('#refreshStats').onclick = refreshAll;
+$('#defaultAppsBtn').onclick = () => {
+  keyFilter = 'all';
+  $$('#keyFilters .tab').forEach(t => t.classList.toggle('on', t.dataset.filter === 'all'));
+  renderKeys();
+  $('#overview').scrollIntoView({behavior:'smooth'});
+  note('Default Apps → unified Control Panel');
+};
 $('#exportBtn').onclick = exportJson;
 $('#copyNew').onclick = () => copy($('#newKey').textContent);
 $('#closeDevice').onclick = () => $('#deviceDialog').close();
 $('#jumpGenerate').onclick = () => $('#generate').scrollIntoView({behavior:'smooth'});
 
 $('#firebaseUrl').value = db;
+$('#fbSecret').value = fbAuth;
 if (db) refreshAll();
 setInterval(() => { if (db) refreshAll(); }, 20000);
 </script>

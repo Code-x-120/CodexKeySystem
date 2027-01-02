@@ -52,6 +52,11 @@ MAX_DEVICES_PER_KEY = 1
 DEFAULT_VALID_DAYS = 30
 DEFAULT_VALID_HOURS = 48
 FAR_FUTURE = "2099-12-31"
+CANON_PATH = "codex/keys"
+CANON_KINDS = ("licence", "login")
+KEY_STATUSES = ("active", "banned", "revoked", "disabled", "expired")
+PENDING_TTL_MS = 15 * 60 * 1000
+MIGRATION_BACKUP_PATH = "codex/backups"
 
 
 # --------------------------------------------------------------------------
@@ -96,7 +101,7 @@ FIREBASE_SECRET = env("FIREBASE_SECRET")
 SUPPORT_URL = env("SUPPORT_URL", "https://t.me/CodexControl")
 LOGO_URL = env("LOGO_URL", "https://files.catbox.moe/g7su2i.png")
 IMAGE_URL = env("IMAGE_URL", "https://files.catbox.moe/g7su2i.png")
-KEY_SECRET = env("KEY_SECRET", "CODEX-KEY-SYSTEM-2027")
+KEY_SECRET = env("KEY_SECRET", "")
 WEBHOOK_SECRET = env("WEBHOOK_SECRET")
 TG = "https://api.telegram.org/bot" + BOT_TOKEN
 
@@ -213,15 +218,338 @@ def key_active(rec):
     return exp == 0 or exp > now_ms()
 
 
+# --------------------------------------------------------------------------
+# Canonical key model + legacy migration
+# --------------------------------------------------------------------------
+
+def _record_status(rec, kind):
+    """Derive canonical status without mutating legacy data."""
+    if not isinstance(rec, dict):
+        return "revoked"
+    if kind == "login":
+        if rec.get("banned"):
+            return "banned"
+        exp = as_int(rec.get("expiry"), 0)
+        if exp and exp <= now_ms():
+            return "expired"
+        return "active"
+    if rec.get("revokedAt"):
+        return "revoked"
+    if rec.get("enabled") is False:
+        return "disabled"
+    exp = as_int(rec.get("expiresAt"), 0)
+    if exp and exp <= now_ms():
+        return "expired"
+    return "active"
+
+
+def canonical_from_legacy(key, rec, kind):
+    key = str(key or "").strip().upper()
+    rec = rec if isinstance(rec, dict) else {}
+    if kind == "login":
+        device = clean_id(rec.get("device") or "")
+        return {
+            "key_id": key,
+            "kind": "login",
+            "status": _record_status(rec, "login"),
+            "device_id": device,
+            "app_id": clean_app(rec.get("app_id") or DEFAULT_APP),
+            "expires_at": as_int(rec.get("expiry"), 0),
+            "updated_at": as_int(rec.get("updated_at") or rec.get("created"), 0),
+            "created_at": as_int(rec.get("created"), 0),
+            "banned": bool(rec.get("banned")),
+            "label": short(rec.get("label") or "Login Remote", 60),
+        }
+    devices = rec.get("devices") if isinstance(rec.get("devices"), dict) else {}
+    clean_devices = {}
+    for did, info in devices.items():
+        did_clean = clean_id(did)
+        if did_clean:
+            clean_devices[did_clean] = info if isinstance(info, dict) else {}
+    device_ids = sorted(clean_devices.keys())
+    return {
+        "key_id": key,
+        "kind": "licence",
+        "status": _record_status(rec, "licence"),
+        "device_id": device_ids[0] if device_ids else "",
+        "devices": clean_devices,
+        "app_id": clean_app(rec.get("app_id") or DEFAULT_APP),
+        "expires_at": as_int(rec.get("expiresAt"), 0),
+        "updated_at": as_int(rec.get("updatedAt") or rec.get("createdAt"), 0),
+        "created_at": as_int(rec.get("createdAt"), 0),
+        "enabled": bool(rec.get("enabled", True)),
+        "label": short(rec.get("label") or "Licence", 60),
+    }
+
+
+def legacy_licences():
+    data = fb_get("codex/licenses", {}) or {}
+    out = {}
+    if isinstance(data, dict):
+        for key, rec in data.items():
+            if isinstance(rec, dict):
+                out[str(key).strip().upper()] = rec
+    return out
+
+
+def legacy_login_keys():
+    data = fb_get(LR_PATH, {}) or {}
+    keys = data.get("keys") if isinstance(data, dict) else {}
+    out = {}
+    if isinstance(keys, dict):
+        for key, rec in keys.items():
+            if isinstance(rec, dict):
+                out[str(key).strip().upper()] = rec
+    return out
+
+
+def unified_keys():
+    """One merged read model: canonical codex/keys overlaid on legacy records."""
+    out = {}
+    for key, rec in legacy_licences().items():
+        out[key] = canonical_from_legacy(key, rec, "licence")
+    for key, rec in legacy_login_keys().items():
+        if key not in out:
+            out[key] = canonical_from_legacy(key, rec, "login")
+    canon = fb_get(CANON_PATH, {}) or {}
+    if isinstance(canon, dict):
+        for key, rec in canon.items():
+            key = str(key or "").strip().upper()
+            if not key or not isinstance(rec, dict):
+                continue
+            base = out.get(key, {})
+            merged = dict(base)
+            merged.update({k: v for k, v in rec.items() if v is not None})
+            merged["key_id"] = key
+            merged.setdefault("kind", "licence")
+            merged.setdefault("updated_at", 0)
+            if base and as_int(base.get("updated_at"), 0) > as_int(rec.get("updated_at"), 0):
+                merged["status"] = base.get("status", merged.get("status"))
+                merged["device_id"] = base.get("device_id", merged.get("device_id"))
+                merged["expires_at"] = base.get("expires_at", merged.get("expires_at"))
+            out[key] = merged
+    return out
+
+
+def get_key_record(key):
+    key = str(key or "").strip().upper()
+    if not key:
+        return None
+    canon = fb_get(CANON_PATH + "/" + key, None)
+    legacy = None
+    kind = None
+    lic = get_license(key)
+    if isinstance(lic, dict):
+        legacy = canonical_from_legacy(key, lic, "licence")
+        kind = "licence"
+    else:
+        cfg = fb_get(LR_PATH, {}) or {}
+        keys = cfg.get("keys") if isinstance(cfg, dict) else {}
+        rec = keys.get(key) if isinstance(keys, dict) else None
+        if isinstance(rec, dict):
+            legacy = canonical_from_legacy(key, rec, "login")
+            kind = "login"
+    if isinstance(canon, dict):
+        base = legacy or {}
+        merged = dict(base)
+        merged.update({k: v for k, v in canon.items() if v is not None})
+        merged["key_id"] = key
+        merged.setdefault("kind", kind or "licence")
+        if legacy and as_int(legacy.get("updated_at"), 0) > as_int(canon.get("updated_at"), 0):
+            merged["status"] = legacy.get("status", merged.get("status"))
+            merged["device_id"] = legacy.get("device_id", merged.get("device_id"))
+            merged["expires_at"] = legacy.get("expires_at", merged.get("expires_at"))
+            merged.update({k: legacy.get(k) for k in ("devices", "banned", "enabled") if k in legacy})
+        return merged
+    return legacy
+
+
+def sync_canonical(key, rec, kind):
+    """Dual-write the canonical model; legacy paths remain readable for old clients."""
+    try:
+        canonical = canonical_from_legacy(key, rec, kind)
+        fb_put(CANON_PATH + "/" + str(key).strip().upper(), canonical)
+        return canonical
+    except Exception:
+        return None
+
+
+def migration_backup():
+    return {
+        "exported_at": now_ms(),
+        "paths": {
+            "codex/login": fb_get(LR_PATH, {}),
+            "codex/licenses": fb_get("codex/licenses", {}),
+            "codex/keys": fb_get(CANON_PATH, {}),
+        },
+    }
+
+
+def migrate_legacy(dry_run=True):
+    """Idempotent backfill of codex/licenses + codex/login/keys -> codex/keys."""
+    backup = migration_backup()
+    legacy = unified_keys()
+    existing = fb_get(CANON_PATH, {}) or {}
+    if not isinstance(existing, dict):
+        existing = {}
+    plan_create, plan_update, plan_skip = [], [], []
+    to_write = {}
+    for key, rec in sorted(legacy.items()):
+        cur = existing.get(key)
+        if not isinstance(cur, dict):
+            plan_create.append(key)
+            to_write[key] = rec
+            continue
+        changed = any(
+            cur.get(f) != rec.get(f)
+            for f in ("kind", "status", "device_id", "app_id", "expires_at", "updated_at", "banned", "devices")
+        )
+        if changed and as_int(rec.get("updated_at"), 0) >= as_int(cur.get("updated_at"), 0):
+            merged = dict(cur)
+            merged.update({k: v for k, v in rec.items() if v is not None})
+            plan_update.append(key)
+            to_write[key] = merged
+        else:
+            plan_skip.append(key)
+    result = {
+        "dry_run": bool(dry_run),
+        "backup_at": backup["exported_at"],
+        "create": plan_create,
+        "update": plan_update,
+        "skip": plan_skip,
+        "count": len(to_write),
+    }
+    if dry_run:
+        return result
+    stamp = str(now_ms())
+    try:
+        fb_put(MIGRATION_BACKUP_PATH + "/" + stamp, backup)
+    except Exception:
+        return dict(result, ok=False, error="backup_failed")
+    for key, rec in to_write.items():
+        fb_put(CANON_PATH + "/" + key, rec)
+    fb_patch("codex/meta", {"migrationBackup": stamp, "migrationAt": now_ms()})
+    log_event("migrate", count=len(to_write))
+    return dict(result, ok=True, backup_id=stamp, written=len(to_write))
+
+
+def rollback_migration(backup_id):
+    backup = fb_get(MIGRATION_BACKUP_PATH + "/" + str(backup_id), None)
+    if not isinstance(backup, dict):
+        return {"ok": False, "error": "backup_not_found"}
+    paths = backup.get("paths") or {}
+    fb_put(LR_PATH, paths.get("codex/login") or {})
+    fb_put("codex/licenses", paths.get("codex/licenses") or {})
+    fb_put(CANON_PATH, paths.get("codex/keys") or {})
+    log_event("rollback", backup=backup_id)
+    return {"ok": True, "backup_id": backup_id}
+
+
+def access_decision(key, device, app_version, app_id=DEFAULT_APP):
+    """Single heartbeat decision: banned/revoked/device_mismatch > maintenance > force_update > valid."""
+    key = str(key or "").strip().upper()
+    device = clean_id(device)
+    app_version = as_int(app_version, 0)
+    config = lr_load_config(True)
+    rec = get_key_record(key) if key else None
+    result = {
+        "ok": False,
+        "state": "invalid",
+        "reason": "invalid",
+        "server_time": now_ms(),
+        "app_version": app_version,
+        "maintenance": bool(config.get("maintenance")),
+        "force_update": bool(config.get("force_update")),
+        "min_supported_version": as_int(config.get("min_supported_version"), 0),
+        "update_url": "",
+        "update_text": config.get("update_text") or "",
+        "maintenance_text": config.get("maintenance_text") or "",
+        "lock_text": config.get("lock_text") or "",
+        "announcement": config.get("announcement") or "",
+        "channel_url": config.get("channel_url") or "",
+        "grace_ttl_seconds": 30 * 60,
+    }
+    if not rec:
+        return result
+    kind = rec.get("kind") or "login"
+    status = rec.get("status") or _record_status(rec, kind)
+    result.update({
+        "key_id": key,
+        "kind": kind,
+        "status": status,
+        "device_id": rec.get("device_id") or "",
+        "expires_at": as_int(rec.get("expires_at"), 0),
+    })
+    # 1) hard blocks always win over maintenance/update
+    if status == "banned":
+        result.update(state="banned", reason="banned")
+        return result
+    if status in ("revoked", "disabled"):
+        result.update(state="revoked", reason="revoked")
+        return result
+    if status == "expired":
+        result.update(state="expired", reason="expired")
+        return result
+    bound_device = clean_id(rec.get("device_id") or "")
+    if kind == "licence":
+        devices = rec.get("devices") or {}
+        if isinstance(devices, dict) and devices:
+            if not device or device not in devices:
+                result.update(state="device_mismatch", reason="device")
+                return result
+            if is_blocked(device):
+                result.update(state="revoked", reason="revoked")
+                return result
+        elif device:
+            # Unbound licence key binds on first use (atomic below).
+            ok, _msg = bind_key(key, device)
+            if not ok:
+                result.update(state="device_mismatch", reason="device")
+                return result
+        else:
+            result.update(state="device_mismatch", reason="device")
+            return result
+    else:
+        if not device:
+            result.update(state="device_mismatch", reason="device")
+            return result
+        if bound_device and bound_device != device:
+            result.update(state="device_mismatch", reason="device")
+            return result
+        if not bound_device:
+            outcome = lr_bind_login_device(key, device)
+            if not outcome.get("ok"):
+                reason = outcome.get("reason") or "device"
+                state = reason if reason in ("banned", "expired") else "device_mismatch"
+                result.update(state=state, reason="device" if state == "device_mismatch" else reason)
+                return result
+        if is_blocked(device):
+            result.update(state="revoked", reason="revoked")
+            return result
+    # 2) maintenance
+    if config.get("maintenance"):
+        result.update(state="maintenance", reason="maintenance")
+        return result
+    # 3) force update only when flag is ON AND app version < min_supported_version.
+    min_version = as_int(config.get("min_supported_version"), 0)
+    update_url = str(config.get("update_url") or "").strip()
+    url_ok = bool(re.match(r"^https?://\S+$", update_url, re.I))
+    if config.get("force_update") and min_version > 0 and app_version < min_version and url_ok:
+        result.update(state="force_update", reason="force_update", update_url=update_url)
+        return result
+    # 4) valid (missing update_url never blocks a valid login)
+    result.update(state="valid", reason="ok", ok=True)
+    return result
 def new_key():
-    a = "".join(secrets.choice(KEY_ALPHABET) for _ in range(8))
-    b = "".join(secrets.choice(KEY_ALPHABET) for _ in range(12))
+    # Unified format for both licence and Login keys: CDX-XXXX-XXXX.
+    # Legacy CDX-XXXXXXXX-XXXXXXXXXXXX keys remain valid and readable.
+    a = "".join(secrets.choice(KEY_ALPHABET) for _ in range(4))
+    b = "".join(secrets.choice(KEY_ALPHABET) for _ in range(4))
     return "%s-%s-%s" % (KEY_PREFIX, a, b)
 
 
 def key_shape_ok(key):
-    parts = str(key or "").upper().split("-")
-    return len(parts) == 3 and parts[0] == KEY_PREFIX and len(parts[1]) == 8 and len(parts[2]) == 12
+    return bool(re.match(r"^CDX-([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8}-[A-Z0-9]{12})$", str(key or "").upper()))
 
 
 def ago(ms):
@@ -345,6 +673,79 @@ def fb_update(path, transform, retries=3):
     return None
 
 
+class FbConflict(Exception):
+    pass
+
+
+def _fb_get_with_etag(path):
+    """GET + ETag for optimistic concurrency (Firebase REST if-match)."""
+    url = _fb_url(path)
+    req = urllib.request.Request(
+        url, method="GET", headers={"X-Firebase-ETag": "true", "Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            value = json.loads(raw) if raw.strip() else None
+            return value, resp.headers.get("ETag")
+    except urllib.error.HTTPError as exc:
+        raise FbError("HTTP %s" % exc.code)
+    except Exception as exc:
+        raise FbError(type(exc).__name__)
+
+
+def _fb_put_if_match(path, data, etag):
+    url = _fb_url(path)
+    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json", "if-match": etag}
+    req = urllib.request.Request(url, data=body, method="PUT", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 412:
+            raise FbConflict("etag mismatch")
+        raise FbError("HTTP %s" % exc.code)
+    except Exception as exc:
+        raise FbError(type(exc).__name__)
+
+
+def fb_cas(path, transform, retries=5):
+    """Atomic read-modify-write using Firebase ETag. Returns (value, ok)."""
+    for _ in range(retries):
+        try:
+            old, etag = _fb_get_with_etag(path)
+        except FbError:
+            return None, False
+        new = transform(old)
+        if new == old:
+            return new, True
+        if new is None:
+            try:
+                fb_delete(path)
+            except FbError:
+                return None, False
+            _FB_CACHE.clear()
+            return None, True
+        if etag:
+            try:
+                _fb_put_if_match(path, new, etag)
+                _FB_CACHE.clear()
+                return new, True
+            except FbConflict:
+                continue
+            except FbError:
+                return None, False
+        # No ETag available: fall back to conditional test via normal request
+        try:
+            fb_put(path, new)
+            return new, True
+        except FbError:
+            return None, False
+    return None, False
+
+
 # --------------------------------------------------------------------------
 # Telegram
 # --------------------------------------------------------------------------
@@ -449,7 +850,14 @@ def ensure_app(app, name=""):
     app = clean_app(app)
     current = fb_get("codex/apps/" + app, None)
     if not isinstance(current, dict):
-        fb_put("codex/apps/" + app, {"name": name or app})
+        seed = {}
+        if app != DEFAULT_APP:
+            # Each app owns a full config snapshot (no stale default values leaking in).
+            base = fb_get("codex/apps/" + DEFAULT_APP, {}) or {}
+            if isinstance(base, dict):
+                seed = dict(base)
+        seed["name"] = name or app
+        fb_put("codex/apps/" + app, seed)
     elif name:
         fb_patch("codex/apps/" + app, {"name": name})
     return app
@@ -604,50 +1012,77 @@ def device_active(did):
 def bind_key(key, did, name="Android device"):
     key = str(key or "").upper()
     did = clean_id(did)
-    rec = get_license(key)
-    if not isinstance(rec, dict):
-        return False, "Key not found"
-    if not rec.get("enabled", False):
-        return False, "Key is disabled"
-    exp = as_int(rec.get("expiresAt"), 0)
-    if exp and exp <= now_ms():
-        return False, "Key expired"
-    devices = rec.get("devices") or {}
-    if did not in devices and len(devices) >= max(1, as_int(rec.get("maxDevices"), 1)):
-        return False, "Key already bound to another device"
-    first = as_int((devices.get(did) or {}).get("firstSeen"), now_ms())
-    devices[did] = {"name": short(name, 60) or "Android device", "firstSeen": first, "lastSeen": now_ms()}
-    fb_patch("codex/licenses/" + key, {"devices": devices})
-    device_patch(did, {"status": "ACTIVE", "key": key, "expiresAt": exp})
+    if not key or not did:
+        return False, "Key and device required"
+    outcome = {"ok": False, "msg": "Key not found", "exp": 0}
+
+    def transform(old):
+        if not isinstance(old, dict):
+            outcome["msg"] = "Key not found"
+            return old
+        if not old.get("enabled", False):
+            outcome["msg"] = "Key is disabled"
+            return old
+        exp = as_int(old.get("expiresAt"), 0)
+        if exp and exp <= now_ms():
+            outcome["msg"] = "Key expired"
+            return old
+        devices = dict(old.get("devices") or {})
+        if did not in devices and len(devices) >= max(1, as_int(old.get("maxDevices"), 1)):
+            outcome["msg"] = "Key already bound to another device"
+            return old
+        first = as_int((devices.get(did) or {}).get("firstSeen"), now_ms())
+        devices[did] = {
+            "name": short(name, 60) or "Android device",
+            "firstSeen": first, "lastSeen": now_ms(),
+        }
+        new = dict(old)
+        new["devices"] = devices
+        new["updatedAt"] = now_ms()
+        outcome.update(ok=True, msg="Bound", exp=exp)
+        return new
+
+    saved, ok = fb_cas("codex/licenses/" + key, transform)
+    if not ok or not outcome["ok"]:
+        return False, outcome["msg"]
+    device_patch(did, {"status": "ACTIVE", "key": key, "expiresAt": outcome["exp"]})
+    if isinstance(saved, dict):
+        sync_canonical(key, saved, "licence")
     return True, "Bound"
 
 
 def create_key(did=None, token="30", note="", label=""):
-    for _ in range(8):
-        key = new_key()
-        if not get_license(key):
-            break
-    else:
-        raise RuntimeError("could not allocate a key")
     exp = expiry_from_token(token)
+    now = now_ms()
     rec = {
         "enabled": True,
-        "createdAt": now_ms(),
+        "createdAt": now,
+        "updatedAt": now,
         "expiresAt": exp,
         "maxDevices": MAX_DEVICES_PER_KEY,
         "label": short(label or ("Device-bound" if did else "Unbound"), 60),
         "note": short(note, 120),
         "devices": {},
+        "app_id": DEFAULT_APP,
     }
     if did:
         did = clean_id(did)
-        rec["devices"][did] = {"name": "Android device", "firstSeen": now_ms(), "lastSeen": now_ms()}
-    put_license(key, rec)
+        rec["devices"][did] = {"name": "Android device", "firstSeen": now, "lastSeen": now}
+    created = None
+    for _ in range(8):
+        key = new_key()
+        saved, ok = fb_cas("codex/licenses/" + key, lambda old, r=rec: r if old is None else old)
+        if ok and isinstance(saved, dict) and as_int(saved.get("createdAt"), 0) == now:
+            created = key
+            break
+    if not created:
+        raise RuntimeError("could not allocate a key")
+    sync_canonical(created, rec, "licence")
     if did:
-        device_patch(did, {"status": "ACTIVE", "key": key, "expiresAt": exp})
+        device_patch(did, {"status": "ACTIVE", "key": created, "expiresAt": exp})
         fb_delete("codex/blocks/" + did)
-    log_event("genkey", did=did or "", key=key)
-    return key, rec
+    log_event("genkey", did=did or "", key=created)
+    return created, rec
 
 
 def revoke_key(key):
@@ -656,12 +1091,86 @@ def revoke_key(key):
         return False, "Key required"
     rec = get_license(key)
     if not isinstance(rec, dict):
+        # Login Remote keys live under codex/login/keys: revoke via CAS there too.
+        outcome = {"ok": False}
+
+        def transform_cfg(cfg):
+            if not isinstance(cfg, dict):
+                return cfg
+            keys = dict(cfg.get("keys") or {})
+            item = keys.get(key)
+            if not isinstance(item, dict):
+                return cfg
+            item = dict(item)
+            item["banned"] = True
+            item["updated_at"] = now_ms()
+            keys[key] = item
+            new = dict(cfg)
+            new["keys"] = keys
+            outcome["ok"] = True
+            outcome["rec"] = item
+            return new
+
+        saved_cfg, ok = fb_cas(LR_PATH, transform_cfg)
+        if ok and outcome["ok"] and isinstance(saved_cfg, dict):
+            sync_canonical(key, outcome["rec"], "login")
+            log_event("revoke", key=key)
+            return True, "Login key banned"
         return False, "Key not found"
-    fb_patch("codex/licenses/" + key, {"enabled": False, "revokedAt": now_ms()})
-    for did in (rec.get("devices") or {}).keys():
+    outcome = {"ok": False, "rec": None}
+
+    def transform(old):
+        if not isinstance(old, dict):
+            return old
+        new = dict(old)
+        new["enabled"] = False
+        new["revokedAt"] = now_ms()
+        new["updatedAt"] = now_ms()
+        outcome.update(ok=True, rec=new)
+        return new
+
+    saved, ok = fb_cas("codex/licenses/" + key, transform)
+    if not ok or not outcome["ok"]:
+        return False, "Key not found"
+    if isinstance(saved, dict):
+        sync_canonical(key, saved, "licence")
+    for did in (saved.get("devices") or {}).keys():
         block_device(did, "key revoked")
     log_event("revoke", key=key)
     return True, "Key revoked and bound devices blocked"
+
+
+def toggle_login_ban(key):
+    key = str(key or "").strip().upper()
+    if not key:
+        return False, "Key required"
+    if isinstance(get_license(key), dict):
+        return revoke_key(key)
+    outcome = {"ok": False, "rec": None}
+
+    def mutate(cfg):
+        if not isinstance(cfg, dict):
+            return cfg
+        keys = dict(cfg.get("keys") or {})
+        item = keys.get(key)
+        if not isinstance(item, dict):
+            return cfg
+        item = dict(item)
+        item["banned"] = not bool(item.get("banned"))
+        item["updated_at"] = now_ms()
+        keys[key] = item
+        cfg = dict(cfg)
+        cfg["keys"] = keys
+        outcome.update(ok=True, rec=item)
+        return cfg
+
+    saved, ok = fb_cas(LR_PATH, mutate)
+    if not ok or not outcome["ok"]:
+        return False, "Key not found"
+    if outcome["rec"]:
+        sync_canonical(key, outcome["rec"], "login")
+    log_event("toggleban", key=key)
+    return True, "Key banned" if outcome["rec"].get("banned") else "Key unbanned"
 
 
 def unbind_key(key):
@@ -670,9 +1179,47 @@ def unbind_key(key):
         return False, "Key required"
     rec = get_license(key)
     if not isinstance(rec, dict):
+        outcome = {"ok": False, "rec": None}
+
+        def transform_cfg(cfg):
+            if not isinstance(cfg, dict):
+                return cfg
+            keys = dict(cfg.get("keys") or {})
+            item = keys.get(key)
+            if not isinstance(item, dict):
+                return cfg
+            item = dict(item)
+            item["device"] = ""
+            item["updated_at"] = now_ms()
+            keys[key] = item
+            new = dict(cfg)
+            new["keys"] = keys
+            outcome.update(ok=True, rec=item)
+            return new
+
+        saved_cfg, ok = fb_cas(LR_PATH, transform_cfg)
+        if ok and outcome["ok"] and isinstance(saved_cfg, dict):
+            sync_canonical(key, outcome["rec"], "login")
+            log_event("unbind", key=key)
+            return True, "Login key device reset"
+        return False, "Key not found"
+    outcome = {"ok": False, "rec": None}
+
+    def transform(old):
+        if not isinstance(old, dict):
+            return old
+        new = dict(old)
+        new["devices"] = {}
+        new["updatedAt"] = now_ms()
+        outcome.update(ok=True, rec=new)
+        return new
+
+    saved, ok = fb_cas("codex/licenses/" + key, transform)
+    if not ok or not outcome["ok"]:
         return False, "Key not found"
     devices = list((rec.get("devices") or {}).keys())
-    fb_patch("codex/licenses/" + key, {"devices": {}})
+    if isinstance(saved, dict):
+        sync_canonical(key, saved, "licence")
     for did in devices:
         dev = device_get(did)
         if str(dev.get("key") or "").upper() == key:
@@ -687,18 +1234,65 @@ def extend_key(key, token="30"):
         return False, "Key required"
     rec = get_license(key)
     if not isinstance(rec, dict):
+        # Login Remote key expiry support
+        outcome = {"ok": False, "rec": None, "new": 0}
+
+        def transform_cfg(cfg):
+            if not isinstance(cfg, dict):
+                return cfg
+            keys = dict(cfg.get("keys") or {})
+            item = keys.get(key)
+            if not isinstance(item, dict):
+                return cfg
+            item = dict(item)
+            old = as_int(item.get("expiry"), 0)
+            if str(token or "").strip().lower() in ("0", "life", "lifetime", "forever"):
+                new_exp = 0
+            else:
+                base = max(now_ms(), old) if old else now_ms()
+                new_exp = base + valid_days(token) * 86400000
+            item["expiry"] = new_exp
+            item["updated_at"] = now_ms()
+            keys[key] = item
+            new = dict(cfg)
+            new["keys"] = keys
+            outcome.update(ok=True, rec=item, new=new_exp)
+            return new
+
+        saved_cfg, ok = fb_cas(LR_PATH, transform_cfg)
+        if ok and outcome["ok"] and isinstance(saved_cfg, dict):
+            sync_canonical(key, outcome["rec"], "login")
+            log_event("extend", key=key)
+            return True, "Expiry: %s" % expiry_label(outcome["new"])
         return False, "Key not found"
-    old = as_int(rec.get("expiresAt"), 0)
-    if str(token or "").strip().lower() in ("0", "life", "lifetime", "forever"):
-        new = 0
-    else:
-        base = max(now_ms(), old) if old else now_ms()
-        new = base + valid_days(token) * 86400000
-    fb_patch("codex/licenses/" + key, {"expiresAt": new, "enabled": True})
+    outcome = {"ok": False, "rec": None, "new": 0}
+
+    def transform(old_rec):
+        if not isinstance(old_rec, dict):
+            return old_rec
+        old = as_int(old_rec.get("expiresAt"), 0)
+        if str(token or "").strip().lower() in ("0", "life", "lifetime", "forever"):
+            new_exp = 0
+        else:
+            base = max(now_ms(), old) if old else now_ms()
+            new_exp = base + valid_days(token) * 86400000
+        new_rec = dict(old_rec)
+        new_rec["expiresAt"] = new_exp
+        new_rec["enabled"] = True
+        new_rec["revokedAt"] = None
+        new_rec["updatedAt"] = now_ms()
+        outcome.update(ok=True, rec=new_rec, new=new_exp)
+        return new_rec
+
+    saved, ok = fb_cas("codex/licenses/" + key, transform)
+    if not ok or not outcome["ok"]:
+        return False, "Key not found"
+    if isinstance(saved, dict):
+        sync_canonical(key, saved, "licence")
     for did in (rec.get("devices") or {}).keys():
-        device_patch(did, {"expiresAt": new, "status": "ACTIVE"})
+        device_patch(did, {"expiresAt": outcome["new"], "status": "ACTIVE"})
     log_event("extend", key=key)
-    return True, "Expiry: %s" % expiry_label(new)
+    return True, "Expiry: %s" % expiry_label(outcome["new"])
 
 
 def meta_get():
@@ -787,6 +1381,7 @@ def api_state(query):
 def api_health():
     fb_prefetch(["codex/apps", "codex/devices", "codex/licenses", "codex/meta"])
     fb_ok = fb_ping()
+    unified = unified_keys()
     return {
         "ok": True,
         "bot": "CODEX KEY SYSTEM",
@@ -794,7 +1389,9 @@ def api_health():
         "firebase": fb_ok,
         "apps": len(app_ids()),
         "devices": len(devices_all()),
-        "keys": len(licenses_all()),
+        "keys": len(unified),
+        "licence_keys": sum(1 for k in unified.values() if k.get("kind") == "licence"),
+        "login_keys": sum(1 for k in unified.values() if k.get("kind") == "login"),
         "time": now_ms(),
     }
 
@@ -824,11 +1421,20 @@ def set_current_app(uid, app):
 
 
 def pending_get(uid):
-    return fb_get("codex/pending/" + str(uid), {}) or {}
+    rec = fb_get("codex/pending/" + str(uid), {}) or {}
+    if not isinstance(rec, dict):
+        return {}
+    if now_ms() - as_int(rec.get("at"), 0) > PENDING_TTL_MS:
+        pending_clear(uid)
+        return {}
+    return rec
 
 
 def pending_set(uid, action, step="", data=""):
-    fb_put("codex/pending/" + str(uid), {"action": action, "step": step, "data": data, "at": now_ms()})
+    fb_put("codex/pending/" + str(uid), {
+        "action": action, "step": step, "data": data,
+        "at": now_ms(), "expires": now_ms() + PENDING_TTL_MS,
+    })
 
 
 def pending_clear(uid):
@@ -885,6 +1491,7 @@ LR_DEFAULTS = {
     "maintenance": False,
     "maintenance_text": "CODEX Assistant is under maintenance. Please try again later.",
     "force_update": False,
+    "min_supported_version": 0,
     "update_url": "",
     "update_text": "A new version of CODEX Assistant is available. Please update the app.",
     "latest_version": 0,
@@ -932,6 +1539,19 @@ def lr_save_config(config):
         return False
 
 
+def lr_patch_config(patch):
+    """Merge a small config patch atomically; never replaces key records."""
+    def transform(cfg):
+        new = dict(cfg or {})
+        if not isinstance(new.get("keys"), dict):
+            new["keys"] = {}
+        new.update(patch)
+        return new
+    saved, ok = fb_cas(LR_PATH, transform)
+    _FB_CACHE.clear()
+    return ok
+
+
 def lr_public_config(config):
     pub = dict(config)
     for k in ("_awaiting", "_temp_device", "password", "auth_mode", "keys"):
@@ -943,22 +1563,104 @@ def lr_on_off(v):
     return "ON" if v else "OFF"
 
 
+def lr_bind_login_device(key, device):
+    """Atomic first-use binding for a Login Remote key via ETag CAS."""
+    key = str(key or "").strip().upper()
+    device = clean_id(device)
+    outcome = {"ok": False, "reason": "invalid", "rec": None}
+
+    def transform(cfg):
+        if not isinstance(cfg, dict):
+            outcome["reason"] = "invalid"
+            return cfg
+        keys = dict(cfg.get("keys") or {})
+        rec = keys.get(key)
+        if not isinstance(rec, dict):
+            outcome["reason"] = "invalid"
+            return cfg
+        if rec.get("banned"):
+            outcome["reason"] = "banned"
+            return cfg
+        expiry = as_int(rec.get("expiry"), 0)
+        if expiry and expiry <= now_ms():
+            outcome["reason"] = "expired"
+            return cfg
+        bound = clean_id(rec.get("device") or "")
+        if bound and bound != device:
+            outcome["reason"] = "device"
+            return cfg
+        if not bound:
+            rec = dict(rec)
+            rec["device"] = device
+            rec["updated_at"] = now_ms()
+            keys[key] = rec
+            new = dict(cfg)
+            new["keys"] = keys
+        else:
+            new = cfg
+        outcome.update(ok=True, reason="ok", rec=rec)
+        return new
+
+    saved, ok = fb_cas(LR_PATH, transform)
+    if not ok or not outcome["ok"]:
+        return outcome
+    if isinstance(outcome["rec"], dict):
+        sync_canonical(key, outcome["rec"], "login")
+    return outcome
+
+
 def lr_verify_key(key, device):
-    config = lr_load_config(True)
-    rec = (config.get("keys") or {}).get(key)
+    key = str(key or "").strip().upper()
+    device = clean_id(device)
+    rec = get_key_record(key)
     if not isinstance(rec, dict):
-        return {"ok": False, "reason": "invalid"}
-    if rec.get("banned"):
-        return {"ok": False, "reason": "banned"}
-    expiry = rec.get("expiry") or 0
-    if expiry and time.time() * 1000 > float(expiry):
-        return {"ok": False, "reason": "expired"}
-    if rec.get("device") and device and rec.get("device") != device:
-        return {"ok": False, "reason": "device"}
-    if not rec.get("device") and device:
-        rec["device"] = device
-        lr_save_config(config)
-    return {"ok": True, "expiry": expiry}
+        return {"ok": False, "reason": "invalid", "status": "invalid", "server_time": now_ms()}
+    kind = rec.get("kind") or "login"
+    status = rec.get("status") or _record_status(rec, "login" if kind == "login" else "licence")
+    expiry = as_int(rec.get("expires_at"), 0)
+    base = {
+        "key_id": key, "kind": kind, "status": status, "expiry": expiry,
+        "server_time": now_ms(),
+    }
+    if status == "banned":
+        return dict(base, ok=False, reason="banned")
+    if status in ("revoked", "disabled"):
+        return dict(base, ok=False, reason="revoked")
+    if status == "expired":
+        return dict(base, ok=False, reason="expired")
+    if kind == "licence":
+        devices = rec.get("devices") or {}
+        if isinstance(devices, dict) and devices:
+            if not device or device not in devices:
+                return dict(base, ok=False, reason="device")
+            if is_blocked(device):
+                return dict(base, ok=False, reason="revoked")
+        else:
+            if not device:
+                return dict(base, ok=False, reason="device")
+            bound, msg = bind_key(key, device)
+            if not bound:
+                return dict(base, ok=False, reason="device", detail=msg)
+        return dict(base, ok=True, reason="ok")
+    bound = clean_id(rec.get("device_id") or "")
+    if not device:
+        return dict(base, ok=False, reason="device")
+    if bound and bound != device:
+        return dict(base, ok=False, reason="device")
+    if not bound:
+        outcome = lr_bind_login_device(key, device)
+        if not outcome.get("ok"):
+            return dict(base, ok=False, reason=outcome.get("reason") or "invalid")
+    if is_blocked(device):
+        return dict(base, ok=False, reason="revoked")
+    return dict(base, ok=True, reason="ok", device_id=device)
+
+
+def lr_access(key, device, app_version, app_id=DEFAULT_APP):
+    """Heartbeat/access endpoint with the required status precedence."""
+    decision = access_decision(key, device, app_version, app_id)
+    decision["server_time"] = now_ms()
+    return decision
 
 
 def lr_make_key():
@@ -977,7 +1679,7 @@ def lr_menu_kb(config, uid=None):
     rows = [
         # ---- CODEX Login Remote (popup / lock / keys) ----
         [{"text": "➕ Generate Login Key", "callback_data": "genkey"},
-         {"text": "📋 Login Keys", "callback_data": "listkeys"}],
+         {"text": "🔑 Keys", "callback_data": "m:keys"}],
         [{"text": "🚫 Ban / Unban Key", "callback_data": "set:_ban"},
          {"text": "🗑 Delete Login Key", "callback_data": "set:_del"}],
         [{"text": "♻️ Reset Key Device", "callback_data": "set:_reset"},
@@ -999,9 +1701,9 @@ def lr_menu_kb(config, uid=None):
         [{"text": "✏️ Update Text", "callback_data": "set:update_text"},
          {"text": "🔗 Update URL", "callback_data": "set:update_url"}],
         # ---- CODEX Key System (apps / devices / licence keys) ----
-        [{"text": "🎛 App Control", "callback_data": "m:app:" + app},
+        [{"text": "🎛 App Control · " + app, "callback_data": "m:app"},
          {"text": "📱 Devices", "callback_data": "m:dev"}],
-        [{"text": "🔑 Licence Keys", "callback_data": "m:keys"},
+        [{"text": "🔑 Keys", "callback_data": "m:keys"},
          {"text": "📊 Stats", "callback_data": "m:stats"}],
         [{"text": "🧩 Apps", "callback_data": "m:apps"},
          {"text": "⚙️ Key System Settings", "callback_data": "m:set"}],
@@ -1047,8 +1749,9 @@ def lr_menu_text(config, note="", uid=None):
     return text
 
 
-def lr_send_menu(chat_id, config, note=""):
-    return send(chat_id, lr_menu_text(config, note, chat_id), lr_menu_kb(config, chat_id))
+def lr_send_menu(chat_id, config, note="", uid=None):
+    owner = str(uid) if uid is not None else str(chat_id)
+    return send(chat_id, lr_menu_text(config, note, owner), lr_menu_kb(config, owner))
 
 
 def lr_is_callback(data):
@@ -1061,26 +1764,7 @@ def lr_handle_callback(uid, chat_id, mid, data, show):
         ask(uid, "lr:_genkey", LR_PROMPTS["_genkey"])
         return
     if data == "listkeys":
-        keys = config.get("keys") or {}
-        if not keys:
-            text = "🔑 No keys yet. Tap Generate Key."
-        else:
-            lines = []
-            for k, rec in keys.items():
-                if not isinstance(rec, dict):
-                    rec = {}
-                exp = as_int(rec.get("expiry"), 0)
-                lines.append(
-                    "<code>%s</code> | %s | Expires: %s | Device: %s"
-                    % (
-                        esc(k),
-                        "🚫 BANNED" if rec.get("banned") else "✅ Active",
-                        esc(expiry_label(exp)),
-                        esc(rec.get("device") or "Not set"),
-                    )
-                )
-            text = "🔑 <b>All Keys</b>\n" + "\n".join(lines)
-        show(text, lr_menu_kb(config, uid))
+        show(*screen_keys(uid))
         return
     if data == "show":
         show(
@@ -1097,8 +1781,11 @@ def lr_handle_callback(uid, chat_id, mid, data, show):
         return
     if data.startswith("toggle:"):
         key = data[7:]
-        config[key] = not bool(config.get(key))
-        lr_save_config(config)
+        if key not in LR_DEFAULTS or key == "keys":
+            return
+        new_value = not bool(config.get(key))
+        lr_patch_config({key: new_value})
+        config = lr_load_config(True)
         show(
             lr_menu_text(config, "✅ %s is now %s." % (key, lr_on_off(config.get(key))), uid),
             lr_menu_kb(config, uid),
@@ -1140,48 +1827,81 @@ def lr_handle_pending(uid, action, text, data):
                 kb([[("❌ Cancel", "a:cancel")]]),
             )
             return
-        keys = config.get("keys") or {}
-        key = lr_make_key()
-        while key in keys:
-            key = lr_make_key()
+        created = {"key": "", "rec": None}
         now = now_ms()
-        keys[key] = {
-            "expiry": now + days * 86400000,
-            "device": data.upper(),
-            "banned": False,
-            "created": now,
-        }
-        config["keys"] = keys
-        lr_save_config(config)
+
+        def add_key(cfg):
+            cfg = dict(cfg or {})
+            keys = dict(cfg.get("keys") or {})
+            key = lr_make_key()
+            while key in keys:
+                key = lr_make_key()
+            rec = {
+                "expiry": now + days * 86400000,
+                "device": clean_id(data).upper(),
+                "banned": False,
+                "created": now,
+                "updated_at": now,
+            }
+            keys[key] = rec
+            cfg["keys"] = keys
+            created.update(key=key, rec=rec)
+            return cfg
+
+        saved_cfg, ok = fb_cas(LR_PATH, add_key)
+        if not ok or not created["key"]:
+            lr_send_menu(uid, config, "❌ Could not create key. Please retry.")
+            return
+        sync_canonical(created["key"], created["rec"], "login")
+        config = lr_load_config(True)
         lr_send_menu(
             uid,
             config,
             "✅ Key created for Device ID <code>%s</code> (%d days):\n<code>%s</code>\n"
-            "This key works ONLY on that device. Fake keys never work." % (esc(data), days, esc(key)),
+            "This key works ONLY on that device. Fake keys never work." % (esc(data), days, esc(created["key"])),
         )
         return
 
     if action in ("_ban", "_del", "_reset"):
         key = text.strip().upper()
-        keys = config.get("keys") or {}
-        if key not in keys and action != "_del":
-            lr_send_menu(uid, config, "❌ Key not found: <code>%s</code>" % esc(key))
-            return
-        if key not in keys:
-            lr_send_menu(uid, config, "❌ Key not found: <code>%s</code>" % esc(key))
-            return
-        rec = keys[key]
-        if not isinstance(rec, dict):
-            rec = {}
+        outcome = {"found": False, "rec": None, "deleted": False}
+
+        def mutate(cfg):
+            cfg = dict(cfg or {})
+            keys = dict(cfg.get("keys") or {})
+            if key not in keys:
+                return cfg
+            rec = keys[key]
+            if not isinstance(rec, dict):
+                rec = {}
+            rec = dict(rec)
+            if action == "_ban":
+                rec["banned"] = not bool(rec.get("banned"))
+            elif action == "_del":
+                del keys[key]
+                outcome.update(found=True, deleted=True)
+                cfg["keys"] = keys
+                return cfg
+            elif action == "_reset":
+                rec["device"] = ""
+            rec["updated_at"] = now_ms()
             keys[key] = rec
-        if action == "_ban":
-            rec["banned"] = not bool(rec.get("banned"))
-        elif action == "_del":
-            del keys[key]
-        elif action == "_reset":
-            rec["device"] = ""
-        config["keys"] = keys
-        lr_save_config(config)
+            cfg["keys"] = keys
+            outcome.update(found=True, rec=rec)
+            return cfg
+
+        saved_cfg, ok = fb_cas(LR_PATH, mutate)
+        if not ok or not outcome["found"]:
+            lr_send_menu(uid, config, "❌ Key not found: <code>%s</code>" % esc(key))
+            return
+        if outcome["deleted"]:
+            try:
+                fb_delete(CANON_PATH + "/" + key)
+            except Exception:
+                pass
+        elif isinstance(outcome["rec"], dict):
+            sync_canonical(key, outcome["rec"], "login")
+        config = lr_load_config(True)
         lr_send_menu(uid, config, "✅ Done for key <code>%s</code>." % esc(key))
         return
 
@@ -1210,6 +1930,7 @@ def lr_handle_pending(uid, action, text, data):
             )
             return
         config["latest_version"] = v
+        config["min_supported_version"] = v
     elif action == "announcement" and text.strip().lower() == "off":
         config["announcement"] = ""
     elif action in LR_DEFAULTS and action != "keys":
@@ -1218,7 +1939,16 @@ def lr_handle_pending(uid, action, text, data):
         lr_send_menu(uid, config, "❌ Unknown setting.")
         return
 
-    ok = lr_save_config(config)
+    # Patch only the changed field via CAS so concurrent key binding cannot be lost.
+    patch = {}
+    if action == "latest_version":
+        patch["latest_version"] = config.get("latest_version", 0)
+        patch["min_supported_version"] = config.get("min_supported_version", 0)
+    elif action == "announcement" and text.strip().lower() == "off":
+        patch["announcement"] = ""
+    elif action in LR_DEFAULTS and action != "keys":
+        patch[action] = config.get(action)
+    ok = lr_patch_config(patch)
     lr_send_menu(
         uid,
         config,
@@ -1237,7 +1967,8 @@ def screen_apps(uid):
     for a in app_ids()[:12]:
         mark = "✅ " if a == app else ""
         rows.append([(mark + app_name(a) + "  ·  " + a, "m:app:" + a)])
-    rows.append([("➕ Add app", "a:addapp"), ("⬅️ Back", "m:home")])
+    rows.append([("📦 Default Apps", "m:default"), ("➕ Add app", "a:addapp")])
+    rows.append([("⬅️ Back", "m:home")])
     text = (
         "<b>🧩 Apps</b>\n\n"
         "Every app can have its own dialog, announcement and force-update rule.\n"
@@ -1314,31 +2045,88 @@ def screen_devices(uid):
     return "\n".join(lines), kb(rows)
 
 
-def screen_keys(uid):
-    fb_prefetch(["codex/licenses", "codex/devices"])
-    keys = licenses_all()
-    active = sum(1 for k in keys.values() if key_active(k))
-    bound = sum(len((k.get("devices") or {})) for k in keys.values() if isinstance(k, dict))
-    items = sorted(keys.items(), key=lambda kv: as_int(kv[1].get("createdAt"), 0), reverse=True)[:8]
+KEY_FILTERS = ("all", "licence", "login", "bound")
+
+
+def screen_keys(uid, flt=None):
+    fb_prefetch(["codex/licenses", "codex/login", "codex/keys", "codex/devices"])
+    if flt in KEY_FILTERS:
+        ui_patch(uid, {"keyfilter": flt})
+    else:
+        flt = str(ui_get(uid).get("keyfilter") or "all")
+        if flt not in KEY_FILTERS:
+            flt = "all"
+    all_keys = unified_keys()
+    licence_n = sum(1 for k in all_keys.values() if k.get("kind") == "licence")
+    login_n = sum(1 for k in all_keys.values() if k.get("kind") == "login")
+    active_n = sum(1 for k in all_keys.values() if k.get("status") == "active")
+    bound_n = sum(
+        1 for k in all_keys.values()
+        if clean_id(k.get("device_id") or "") or (isinstance(k.get("devices"), dict) and k.get("devices"))
+    )
+    items = sorted(
+        all_keys.items(),
+        key=lambda kv: as_int(kv[1].get("updated_at") or kv[1].get("created_at"), 0),
+        reverse=True,
+    )
+    if flt == "licence":
+        items = [(k, v) for k, v in items if v.get("kind") == "licence"]
+    elif flt == "login":
+        items = [(k, v) for k, v in items if v.get("kind") == "login"]
+    elif flt == "bound":
+        items = [
+            (k, v) for k, v in items
+            if clean_id(v.get("device_id") or "") or (isinstance(v.get("devices"), dict) and v.get("devices"))
+        ]
+    label = {"all": "All", "licence": "Licence", "login": "Login", "bound": "Device-Bound"}[flt]
     lines = [
-        "<b>🔑 Licence Keys</b>\n",
-        "Total: <b>%d</b>  ·  Active: <b>%d</b>  ·  Bound devices: <b>%d</b>\n" % (len(keys), active, bound),
-        "<i>One key = one device. Unbound keys bind on first use.</i>\n",
+        "<b>🔑 Keys</b>\n",
+        "Total: <b>%d</b>  ·  Active: <b>%d</b>  ·  Bound: <b>%d</b>\n" % (len(all_keys), active_n, bound_n),
+        "Licence: <b>%d</b>  ·  Login: <b>%d</b>\n" % (licence_n, login_n),
+        "<i>Filter: %s · one key = one device; unbound keys bind on first use.</i>\n" % esc(label),
     ]
     rows = []
-    for key, rec in items:
-        state = "✅" if key_active(rec) else "🚫"
-        n = len(rec.get("devices") or {})
-        lines.append("%s <code>%s</code>\n   %s · %d/%d device(s)" % (
-            state, esc(key), esc(expiry_label(as_int(rec.get("expiresAt"), 0))), n, as_int(rec.get("maxDevices"), 1),
+    shown = items[:10]
+    for key, rec in shown:
+        kind = rec.get("kind") or "licence"
+        status = str(rec.get("status") or "").lower()
+        icon = "✅" if status == "active" else ("⌛" if status == "expired" else "🚫")
+        dev = clean_id(rec.get("device_id") or "")
+        devs = rec.get("devices") if isinstance(rec.get("devices"), dict) else {}
+        if not dev and devs:
+            dev = sorted(devs.keys())[0]
+        tag = "LOGIN" if kind == "login" else "LICENCE"
+        device_txt = ("📱 <code>%s</code>" % esc(short(dev, 24))) if dev else "unbound"
+        lines.append("%s <code>%s</code>\n   %s · %s · %s · %s" % (
+            icon, esc(key), tag, esc(status.upper() or "UNKNOWN"),
+            device_txt, esc(expiry_label(as_int(rec.get("expires_at"), 0))),
         ))
-        rows.append([
-            ("ℹ️ " + key[-6:], "k:i:" + key),
-            ("➕30d", "k:e:%s:30" % key),
-            ("🚫", "k:r:" + key),
-        ])
-    if not items:
-        lines.append("No keys yet.")
+        if kind == "login":
+            rows.append([
+                ("ℹ️ " + key[-6:], "k:i:" + key),
+                ("➕30d", "k:e:%s:30" % key),
+                ("Ban/Unban", "k:b:" + key),
+                ("♻️", "k:u:" + key),
+            ])
+        else:
+            rows.append([
+                ("ℹ️ " + key[-6:], "k:i:" + key),
+                ("➕30d", "k:e:%s:30" % key),
+                ("🚫 Revoke", "k:r:" + key),
+                ("♻️", "k:u:" + key),
+            ])
+    if not shown:
+        lines.append("No keys in this filter.")
+    elif len(items) > len(shown):
+        lines.append("\n… +%d more key(s). Use 🔎 Key info or narrow filter." % (len(items) - len(shown)))
+    def mark(name, value):
+        return ("• " if flt == value else "") + name
+    rows.append([
+        (mark("All", "all"), "k:f:all"),
+        (mark("Licence", "licence"), "k:f:licence"),
+        (mark("Login", "login"), "k:f:login"),
+        (mark("Device-Bound", "bound"), "k:f:bound"),
+    ])
     rows.append([("➕ Key for device", "a:genkey"), ("🎲 Random keys", "a:genlist")])
     rows.append([("🔎 Key info", "a:keyinfo"), ("⬅️ Back", "m:home")])
     return "\n".join(lines), kb(rows)
@@ -1387,7 +2175,7 @@ def screen_help(uid):
         "/remote · /loginremote\n\n"
         "<b>System</b>\n"
         "/stats · /health · /webhook · /setwebhook URL · /delwebhook\n"
-        "/logs · /broadcast TEXT · /menu"
+        "/logs · /broadcast TEXT · /migrate [apply] · /rollback [ID] · /menu"
     )
     return text, kb([[("⬅️ Back", "m:home")]])
 
@@ -1417,24 +2205,34 @@ def device_info_text(did):
 
 
 def key_info_text(key):
-    key = str(key or "").upper()
-    rec = get_license(key)
+    key = str(key or "").strip().upper()
+    rec = get_key_record(key)
     if not isinstance(rec, dict):
         return "<b>Key not found.</b>"
-    devs = rec.get("devices") or {}
+    kind = rec.get("kind") or "licence"
+    status = rec.get("status") or ""
+    device = clean_id(rec.get("device_id") or "")
+    devs = rec.get("devices") if isinstance(rec.get("devices"), dict) else {}
+    if not device and devs:
+        device = sorted(devs.keys())[0]
+    exp = as_int(rec.get("expires_at"), 0)
+    created = as_int(rec.get("created_at"), 0)
+    updated = as_int(rec.get("updated_at"), 0)
     lines = [
         "<b>🔑 Key</b> <code>%s</code>\n" % esc(key),
-        "State: %s\n" % ("ACTIVE" if key_active(rec) else "DISABLED/EXPIRED"),
-        "Created: %s\n" % esc(expiry_label(as_int(rec.get("createdAt"), 0))),
-        "Expiry: %s\n" % esc(expiry_label(as_int(rec.get("expiresAt"), 0))),
-        "Max devices: %s\n" % as_int(rec.get("maxDevices"), 1),
-        "Label: %s\n" % esc(rec.get("label", "—")),
+        "Type: <b>%s</b>\n" % ("LOGIN" if kind == "login" else "LICENCE"),
+        "Status: <b>%s</b>\n" % esc(status.upper() or "UNKNOWN"),
+        "Device: %s\n" % (("<code>%s</code>" % esc(device)) if device else "unbound"),
+        "Expiry: %s\n" % esc(expiry_label(exp)),
+        "Created: %s\n" % esc(expiry_label(created)),
+        "Updated: %s\n" % esc(expiry_label(updated)),
+        "Label: %s\n" % esc(rec.get("label") or "—"),
     ]
     if devs:
         lines.append("\nDevices:\n")
         for did, info in list(devs.items())[:5]:
             lines.append("• <code>%s</code> — %s\n" % (esc(short(did, 24)), esc((info or {}).get("name", "device"))))
-    else:
+    elif not device:
         lines.append("\nNo device bound yet.")
     return "".join(lines)
 
@@ -1660,10 +2458,19 @@ def handle_callback(cb):
         lr_handle_callback(uid, chat_id, mid, data, show)
         return
 
-    if data == "m:home" or data == "m:menu":
+    if data in ("m:home", "m:menu", "default_apps", "defaultapps", "apps", "m:apps:default"):
+        if data in ("default_apps", "defaultapps", "apps", "m:apps:default"):
+            set_current_app(uid, DEFAULT_APP)
+        show(*screen_home(uid))
+    elif data == "m:default":
+        # Legacy "Default Apps" entry now lands in the unified Control Panel.
+        set_current_app(uid, DEFAULT_APP)
         show(*screen_home(uid))
     elif data == "m:apps":
         show(*screen_apps(uid))
+    elif data == "m:app":
+        # App Control button is dynamic: always open the currently selected app.
+        show(*screen_app(uid))
     elif data.startswith("m:app:"):
         set_current_app(uid, data[6:])
         show(*screen_app(uid))
@@ -1760,8 +2567,13 @@ def handle_key_cb(uid, data, show):
         return
     action = parts[1]
     key = parts[2].upper()
-    if action == "i":
+    if action == "f":
+        show(*screen_keys(uid, parts[2].lower()))
+    elif action == "i":
         show(key_info_text(key), kb([[("⬅️ Back", "m:keys")]]))
+    elif action == "b":
+        toggle_login_ban(key)
+        show(*screen_keys(uid))
     elif action == "r":
         revoke_key(key)
         show(*screen_keys(uid))
@@ -1814,22 +2626,30 @@ def handle_app_action(uid, data, show):
 
 
 def screen_stats(uid):
-    fb_prefetch(["codex/apps", "codex/devices", "codex/licenses", "codex/blocks", "codex/meta"])
+    fb_prefetch(["codex/apps", "codex/devices", "codex/licenses", "codex/blocks",
+                 "codex/meta", "codex/keys", LR_PATH])
     devs = devices_all()
-    keys = licenses_all()
+    keys = unified_keys()
     blocks = fb_get("codex/blocks", {}) or {}
     pending = sum(1 for d in devs if str(d.get("status", "")).upper() == "PENDING")
-    active = sum(1 for d in devs if str(d.get("status", "")).upper() == "ACTIVE")
+    active_dev = sum(1 for d in devs if str(d.get("status", "")).upper() == "ACTIVE")
+    licence = [k for k in keys.values() if k.get("kind") == "licence"]
+    login = [k for k in keys.values() if k.get("kind") == "login"]
+    bound = [k for k in keys.values() if clean_id(k.get("device_id") or "")]
+    active_keys = [k for k in keys.values() if k.get("status") == "active"]
+    meta = fb_get("codex/meta", {}) or {}
     text = (
-        "<b>📊 Statistics</b>\n\n"
+        "<b>📊 Statistics (live)</b>\n\n"
         "Apps: <b>%d</b>\nDevices: <b>%d</b>  ·  Active: <b>%d</b>  ·  Pending: <b>%d</b>\n"
-        "Blocked: <b>%d</b>\nKeys: <b>%d</b>  ·  Active: <b>%d</b>\n"
-        "Bound devices: <b>%d</b>\n\n"
+        "Blocked: <b>%d</b>\n"
+        "Unified keys: <b>%d</b>  ·  Active: <b>%d</b>  ·  Device-bound: <b>%d</b>\n"
+        "· Licence: <b>%d</b>  ·  Login: <b>%d</b>\n"
+        "Migration backup: %s\n\n"
         "<i>Firebase: %s</i>"
     ) % (
-        len(app_ids()), len(devs), active, pending, len(blocks), len(keys),
-        sum(1 for k in keys.values() if key_active(k)),
-        sum(len(k.get("devices") or {}) for k in keys.values()),
+        len(app_ids()), len(devs), active_dev, pending, len(blocks),
+        len(keys), len(active_keys), len(bound), len(licence), len(login),
+        esc(str(meta.get("migrationBackup") or "none")),
         "connected" if fb_ping() else "unreachable",
     )
     return text, kb([[("🔄 Refresh", "m:stats"), ("⬅️ Back", "m:home")]])
@@ -1870,7 +2690,7 @@ def handle_command(uid, chat_id, text):
         return True
 
     if cmd in ("remote", "loginremote", "start", "menu"):
-        lr_send_menu(chat_id, lr_load_config(True))
+        lr_send_menu(chat_id, lr_load_config(True), uid=uid)
         return True
     if cmd in ("ks", "keysystem", "panel"):
         send(chat_id, *screen_home(uid))
@@ -2048,6 +2868,34 @@ def handle_command(uid, chat_id, text):
             else:
                 fb_patch("codex/licenses/" + key, {"enabled": cmd == "enable"})
                 send(chat_id, "✅ Key %s." % ("enabled" if cmd == "enable" else "disabled"), main_kb(uid))
+    elif cmd == "migrate":
+        mode = arg.strip().lower()
+        if mode == "apply":
+            res = migrate_legacy(dry_run=False)
+            if res.get("ok"):
+                msg = ("✅ <b>Migration applied</b>\nWritten: %d\nCreated: %d · Updated: %d · Skipped: %d\nBackup: <code>%s</code>\nRollback: <code>/rollback %s</code>") % (
+                    res.get("written", 0), len(res.get("create", [])), len(res.get("update", [])),
+                    len(res.get("skip", [])), esc(res.get("backup_id", "")), esc(res.get("backup_id", "")))
+            else:
+                msg = "❌ Migration failed: %s" % esc(res.get("error", "unknown"))
+            send(chat_id, msg, main_kb(uid))
+        else:
+            res = migrate_legacy(dry_run=True)
+            send(chat_id, (
+                "🧪 <b>Migration dry-run</b>\n"
+                "Create: %d · Update: %d · Skip: %d\n"
+                "Nothing written. Run <code>/migrate apply</code> to back up and write."
+            ) % (len(res.get("create", [])), len(res.get("update", [])), len(res.get("skip", []))), main_kb(uid))
+    elif cmd == "rollback":
+        bid = arg.strip()
+        if not bid:
+            meta = fb_get("codex/meta", {}) or {}
+            bid = str(meta.get("migrationBackup") or "")
+        if not bid:
+            send(chat_id, "❌ No migration backup found. Usage: /rollback BACKUP_ID", main_kb(uid))
+        else:
+            res = rollback_migration(bid)
+            send(chat_id, ("✅ Rolled back to backup <code>%s</code>." % esc(bid)) if res.get("ok") else ("❌ Rollback failed: %s" % esc(res.get("error", ""))), main_kb(uid))
     elif cmd == "stats":
         send(chat_id, *screen_stats(uid))
     elif cmd == "health":
@@ -2120,6 +2968,23 @@ def process_update(upd):
 # HTTP handler (Vercel / any WSGI-less host)
 # --------------------------------------------------------------------------
 
+def _webhook_authorized(got):
+    """Telegram webhook updates are accepted only with a configured, matching secret."""
+    if not WEBHOOK_SECRET:
+        return False
+    return secrets.compare_digest(str(got or ""), WEBHOOK_SECRET)
+
+
+def _admin_secret_ok(query):
+    got = str((query.get("secret") or [""])[0] or "").strip()
+    if not got:
+        return False
+    expected = [x for x in (WEBHOOK_SECRET, KEY_SECRET) if x]
+    if not expected:
+        return False
+    return any(secrets.compare_digest(got, item) for item in expected)
+
+
 _PANEL_CACHE = {"html": ""}
 
 
@@ -2164,11 +3029,22 @@ class handler(BaseHTTPRequestHandler):
                 device = (q.get("device") or [""])[0].strip()
                 self._send(200, json.dumps(lr_verify_key(key, device), ensure_ascii=False))
                 return
+            if (q.get("access") or [""])[0] == "1":
+                key = (q.get("key") or q.get("verify") or [""])[0].strip().upper()
+                device = (q.get("device") or [""])[0].strip()
+                version = as_int((q.get("version") or q.get("v") or ["0"])[0], 0)
+                app = clean_app((q.get("app") or [DEFAULT_APP])[0])
+                self._send(200, json.dumps(lr_access(key, device, version, app), ensure_ascii=False))
+                return
             if (q.get("config") or [""])[0] == "1":
-                cfg = lr_load_config(True)
-                self._send(200, json.dumps(lr_public_config(cfg), ensure_ascii=False))
+                cfg = lr_public_config(lr_load_config(True))
+                cfg["server_time"] = now_ms()
+                self._send(200, json.dumps(cfg, ensure_ascii=False))
                 return
             if (q.get("setup") or [""])[0] == "1":
+                if not _admin_secret_ok(q):
+                    self._send(403, json.dumps({"ok": False, "error": "forbidden", "hint": "secret required"}, ensure_ascii=False))
+                    return
                 host = (self.headers.get("x-forwarded-host") or self.headers.get("host") or "").split(",")[0].strip()
                 payload = {
                     "url": "https://" + host + "/api/index",
@@ -2178,6 +3054,21 @@ class handler(BaseHTTPRequestHandler):
                 if WEBHOOK_SECRET:
                     payload["secret_token"] = WEBHOOK_SECRET
                 self._send(200, json.dumps(tg("setWebhook", payload), ensure_ascii=False))
+                return
+            if (q.get("migrate") or [""])[0] in ("dryrun", "apply"):
+                if not _admin_secret_ok(q):
+                    self._send(403, json.dumps({"ok": False, "error": "forbidden"}, ensure_ascii=False))
+                    return
+                mode = (q.get("migrate") or [""])[0]
+                res = migrate_legacy(dry_run=(mode != "apply"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
+                return
+            if (q.get("rollback") or [""])[0]:
+                if not _admin_secret_ok(q):
+                    self._send(403, json.dumps({"ok": False, "error": "forbidden"}, ensure_ascii=False))
+                    return
+                res = rollback_migration((q.get("rollback") or [""])[0])
+                self._send(200, json.dumps(res, ensure_ascii=False))
                 return
             if "config" in q or parsed.path.rstrip("/").endswith("/config"):
                 app = clean_app((q.get("app") or [DEFAULT_APP])[0])
@@ -2210,13 +3101,23 @@ class handler(BaseHTTPRequestHandler):
             if isinstance(upd, dict) and upd.get("codex") == "request":
                 did = clean_id(upd.get("did"))
                 if did:
-                    device_patch(did, {"model": short(upd.get("model"), 60), "battery": as_int(upd.get("battery"), -1), "last": now_ms(), "status": "PENDING"})
+                    existing = device_get(did)
+                    patch = {
+                        "model": short(upd.get("model"), 60),
+                        "battery": max(-1, min(100, as_int(upd.get("battery"), -1))),
+                        "last": now_ms(),
+                        "app": clean_app(upd.get("app") or DEFAULT_APP),
+                    }
+                    if not existing:
+                        patch.update(status="PENDING", first=now_ms())
+                    elif str(existing.get("status", "")).upper() not in ("ACTIVE", "REVOKED"):
+                        patch["status"] = "PENDING"
+                    device_patch(did, patch)
             else:
-                if WEBHOOK_SECRET:
-                    got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-                    if got != WEBHOOK_SECRET:
-                        self._send(403, b'{"ok":false}')
-                        return
+                got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+                if not _webhook_authorized(got):
+                    self._send(403, b'{"ok":false}')
+                    return
                 process_update(upd)
         except Exception as exc:
             print("POST error", type(exc).__name__)

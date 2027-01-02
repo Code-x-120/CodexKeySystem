@@ -3,24 +3,67 @@
     ".read": false,
     ".write": false,
     "codex": {
-      ".read": true,
-      ".write": true,
-      "events": {
+      ".read": false,
+      ".write": false,
+      "apps": {
         ".read": true,
-        ".write": true,
-        "$event": {
-          ".validate": "newData.hasChildren(['at', 'kind'])"
-        }
+        ".write": false,
+        "$app": {
+          ".validate": "$app.matches(/^[a-z0-9_-]{1,32}$/)"
+        },
+        "\".read\"": false
+      },
+      "login": {
+        ".read": false,
+        ".write": false
       },
       "licenses": {
+        ".read": false,
+        ".write": false,
         "$key": {
           ".validate": "newData.hasChildren(['enabled', 'maxDevices'])"
         }
       },
       "devices": {
+        ".read": false,
+        ".write": false,
         "$did": {
           ".validate": "newData.hasChildren(['id'])"
         }
+      },
+      "blocks": {
+        ".read": false,
+        ".write": false
+      },
+      "keys": {
+        ".read": false,
+        ".write": false,
+        "$key": {
+          ".validate": "newData.hasChildren(['key_id', 'kind', 'status'])"
+        }
+      },
+      "pending": {
+        ".read": false,
+        ".write": false
+      },
+      "ui": {
+        ".read": false,
+        ".write": false
+      },
+      "events": {
+        ".read": false,
+        ".write": false,
+        "$event": {
+          ".validate": "newData.hasChildren(['at', 'kind'])"
+        }
+      },
+      "backups": {
+        ".read": false,
+        ".write": false
+      },
+      "meta": {
+        ".read": false,
+        ".write": false
       }
     }
   }
