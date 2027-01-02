@@ -534,6 +534,17 @@ class HygieneTest(BaseCase):
         finally:
             api.FIREBASE_SECRET = original
 
+    def test_migration_backup_keys_are_firebase_safe(self):
+        self.fb._set("codex/licenses/CDX-AAAA-BBBB", {"enabled": True, "maxDevices": 1})
+        backup = api.migration_backup()
+        self.assertEqual(set(backup["paths"].keys()), {"login", "licenses", "keys"})
+        for name in backup["paths"]:
+            self.assertFalse(any(ch in name for ch in ".#$[]/"))
+        # Real Firebase rejects keys containing "/", so backup must be storable.
+        self.fb._set("codex/backups/test", backup)
+        res = api.rollback_migration("test")
+        self.assertTrue(res["ok"])
+
     def test_rules_sync_dryrun_loads_repo_rules(self):
         original = api.FIREBASE_SECRET
         try:

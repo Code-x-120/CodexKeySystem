@@ -377,12 +377,13 @@ def sync_canonical(key, rec, kind):
 
 
 def migration_backup():
+    # Firebase keys cannot contain "/" so store path snapshots under safe names.
     return {
         "exported_at": now_ms(),
         "paths": {
-            "codex/login": fb_get(LR_PATH, {}),
-            "codex/licenses": fb_get("codex/licenses", {}),
-            "codex/keys": fb_get(CANON_PATH, {}),
+            "login": fb_get(LR_PATH, {}),
+            "licenses": fb_get("codex/licenses", {}),
+            "keys": fb_get(CANON_PATH, {}),
         },
     }
 
@@ -440,9 +441,12 @@ def rollback_migration(backup_id):
     if not isinstance(backup, dict):
         return {"ok": False, "error": "backup_not_found"}
     paths = backup.get("paths") or {}
-    fb_put(LR_PATH, paths.get("codex/login") or {})
-    fb_put("codex/licenses", paths.get("codex/licenses") or {})
-    fb_put(CANON_PATH, paths.get("codex/keys") or {})
+    login = paths.get("login") if "login" in paths else paths.get("codex/login")
+    licenses = paths.get("licenses") if "licenses" in paths else paths.get("codex/licenses")
+    keys = paths.get("keys") if "keys" in paths else paths.get("codex/keys")
+    fb_put(LR_PATH, login or {})
+    fb_put("codex/licenses", licenses or {})
+    fb_put(CANON_PATH, keys or {})
     log_event("rollback", backup=backup_id)
     return {"ok": True, "backup_id": backup_id}
 
