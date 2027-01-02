@@ -155,3 +155,5 @@ Install se pehle purana app uninstall karna better hai (signature mismatch).
 
 Agar aur security chahiye to DEX me Firebase Auth add karna padega — ye kit
 uske bagair kaam karti hai.
+
+> `WEBHOOK_SECRET` is required for Telegram webhook auth. If it is not set, the backend uses `KEY_SECRET` as the webhook secret; if neither is set, webhook POSTs are rejected (403).

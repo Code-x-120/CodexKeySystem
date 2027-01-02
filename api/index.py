@@ -102,7 +102,9 @@ SUPPORT_URL = env("SUPPORT_URL", "https://t.me/CodexControl")
 LOGO_URL = env("LOGO_URL", "https://files.catbox.moe/g7su2i.png")
 IMAGE_URL = env("IMAGE_URL", "https://files.catbox.moe/g7su2i.png")
 KEY_SECRET = env("KEY_SECRET", "")
-WEBHOOK_SECRET = env("WEBHOOK_SECRET")
+# Dedicated WEBHOOK_SECRET is preferred; when unset, the configured KEY_SECRET is
+# used as the webhook secret so the webhook never runs unauthenticated.
+WEBHOOK_SECRET = env("WEBHOOK_SECRET") or KEY_SECRET
 TG = "https://api.telegram.org/bot" + BOT_TOKEN
 
 DEFAULT_CONFIG = {
