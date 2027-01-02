@@ -193,6 +193,21 @@ class MigrationTest(BaseCase):
         self.assertEqual(0, len(second["create"]) + len(second["update"]))
         self.assertEqual(9, len(second["skip"]))
 
+    def test_unbound_key_migration_stays_idempotent_when_empty_devices_dropped(self):
+        now = api.now_ms()
+        self.fb._set("codex/licenses", {
+            "CDX-AAAA-0001": {"enabled": True, "createdAt": now, "expiresAt": now + 999999, "maxDevices": 1, "devices": {}},
+        })
+        first = api.migrate_legacy(dry_run=False)
+        self.assertTrue(first["ok"])
+        canon = api.fb_get("codex/keys")
+        # Real RTDB omits empty objects like devices:{}.
+        canon["CDX-AAAA-0001"].pop("devices", None)
+        self.fb._set("codex/keys", canon)
+        second = api.migrate_legacy(dry_run=True)
+        self.assertEqual(0, len(second["create"]) + len(second["update"]))
+        self.assertEqual(1, len(second["skip"]))
+
     def test_rollback_restores_backup(self):
         legacy_before = copy.deepcopy(self._seed_seven())
         res = api.migrate_legacy(dry_run=False)

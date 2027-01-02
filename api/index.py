@@ -403,8 +403,11 @@ def migrate_legacy(dry_run=True):
             plan_create.append(key)
             to_write[key] = rec
             continue
+        def _cmp_val(val):
+            # Real Firebase drops empty objects, so {} and missing are equivalent.
+            return None if val in ({}, None) else val
         changed = any(
-            cur.get(f) != rec.get(f)
+            _cmp_val(cur.get(f)) != _cmp_val(rec.get(f))
             for f in ("kind", "status", "device_id", "app_id", "expires_at", "updated_at", "banned", "devices")
         )
         if changed and as_int(rec.get("updated_at"), 0) >= as_int(cur.get("updated_at"), 0):
