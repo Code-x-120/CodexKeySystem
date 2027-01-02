@@ -2987,6 +2987,78 @@ def _admin_secret_ok(query):
     return any(secrets.compare_digest(got, item) for item in expected)
 
 
+def env_diag():
+    """Report only whether required env vars exist; never return their values."""
+    raw_hook = env("WEBHOOK_SECRET")
+    return {
+        "ok": True,
+        "env": {
+            "BOT_TOKEN": bool(BOT_TOKEN),
+            "ADMIN_IDS": len(ADMIN_IDS),
+            "FIREBASE_URL": bool(FIREBASE_URL),
+            "FIREBASE_SECRET": bool(FIREBASE_SECRET),
+            "KEY_SECRET": bool(KEY_SECRET),
+            "WEBHOOK_SECRET_env": bool(raw_hook),
+            "WEBHOOK_SECRET_effective": bool(WEBHOOK_SECRET),
+        },
+    }
+
+
+def _rules_file_text():
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "..", "firebase.rules.json"),
+        os.path.join(here, "firebase.rules.json"),
+        os.path.join(os.getcwd(), "firebase.rules.json"),
+    ]
+    for path in candidates:
+        try:
+            with open(os.path.normpath(path), "r", encoding="utf-8") as fh:
+                text = fh.read().strip()
+                if text:
+                    return json.loads(text)
+        except Exception:
+            continue
+    return None
+
+
+def _rules_url():
+    if not FIREBASE_SECRET:
+        raise FbError("FIREBASE_SECRET missing")
+    return FIREBASE_URL + "/.settings/rules.json?auth=" + urllib.parse.quote(FIREBASE_SECRET, safe="")
+
+
+def _rules_request(method, data=None):
+    body = json.dumps(data, ensure_ascii=False).encode("utf-8") if data is not None else None
+    req = urllib.request.Request(_rules_url(), data=body, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as exc:
+        raise FbError("HTTP %s" % exc.code)
+    except Exception as exc:
+        raise FbError(type(exc).__name__)
+
+
+def firebase_rules_sync(mode="dryrun"):
+    """Show, dry-run or apply the repository firebase.rules.json via DB secret."""
+    if not FIREBASE_SECRET:
+        return {"ok": False, "error": "FIREBASE_SECRET_missing", "hint": "Set FIREBASE_SECRET in Vercel env and redeploy first."}
+    if mode == "show":
+        return {"ok": True, "has_secret": True, "rules": _rules_request("GET")}
+    rules = _rules_file_text()
+    if rules is None:
+        return {"ok": False, "error": "rules_file_missing"}
+    import hashlib
+    digest = hashlib.sha256(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()
+    if mode != "apply":
+        return {"ok": True, "dry_run": True, "has_secret": True, "sha256": digest, "root": rules.get("rules", {})}
+    _rules_request("PUT", rules)
+    live = _rules_request("GET")
+    return {"ok": True, "applied": True, "sha256": digest, "live_root": (live or {}).get("rules", live)}
+
+
 _PANEL_CACHE = {"html": ""}
 
 
@@ -3071,6 +3143,23 @@ class handler(BaseHTTPRequestHandler):
                     return
                 res = rollback_migration((q.get("rollback") or [""])[0])
                 self._send(200, json.dumps(res, ensure_ascii=False))
+                return
+            if (q.get("envcheck") or [""])[0] == "1":
+                if not _admin_secret_ok(q):
+                    self._send(403, json.dumps({"ok": False, "error": "forbidden"}, ensure_ascii=False))
+                    return
+                self._send(200, json.dumps(env_diag(), ensure_ascii=False))
+                return
+            if (q.get("rules") or [""])[0] in ("show", "dryrun", "apply"):
+                if not _admin_secret_ok(q):
+                    self._send(403, json.dumps({"ok": False, "error": "forbidden"}, ensure_ascii=False))
+                    return
+                mode = (q.get("rules") or [""])[0]
+                try:
+                    res = firebase_rules_sync(mode)
+                except FbError as exc:
+                    res = {"ok": False, "error": str(exc)}
+                self._send(200 if res.get("ok") else 400, json.dumps(res, ensure_ascii=False))
                 return
             if "config" in q or parsed.path.rstrip("/").endswith("/config"):
                 app = clean_app((q.get("app") or [DEFAULT_APP])[0])

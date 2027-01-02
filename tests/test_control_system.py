@@ -506,6 +506,47 @@ class HygieneTest(BaseCase):
         self.assertTrue(api._admin_secret_ok({"secret": ["hook-secret"]}))
         self.assertTrue(api._admin_secret_ok({"secret": ["key-secret"]}))
 
+    def test_env_diag_never_leaks_values(self):
+        original = (api.BOT_TOKEN, api.FIREBASE_SECRET, api.KEY_SECRET, api.WEBHOOK_SECRET)
+        try:
+            api.BOT_TOKEN = "bot-token-value"
+            api.FIREBASE_SECRET = "fb-secret-value"
+            api.KEY_SECRET = "key-secret-value"
+            api.WEBHOOK_SECRET = "hook-secret-value"
+            diag = api.env_diag()
+            dump = str(diag)
+            self.assertTrue(diag["env"]["BOT_TOKEN"])
+            self.assertTrue(diag["env"]["FIREBASE_SECRET"])
+            self.assertNotIn("bot-token-value", dump)
+            self.assertNotIn("fb-secret-value", dump)
+            self.assertNotIn("key-secret-value", dump)
+            self.assertNotIn("hook-secret-value", dump)
+        finally:
+            api.BOT_TOKEN, api.FIREBASE_SECRET, api.KEY_SECRET, api.WEBHOOK_SECRET = original
+
+    def test_rules_sync_requires_firebase_secret(self):
+        original = api.FIREBASE_SECRET
+        try:
+            api.FIREBASE_SECRET = ""
+            res = api.firebase_rules_sync("dryrun")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["error"], "FIREBASE_SECRET_missing")
+        finally:
+            api.FIREBASE_SECRET = original
+
+    def test_rules_sync_dryrun_loads_repo_rules(self):
+        original = api.FIREBASE_SECRET
+        try:
+            api.FIREBASE_SECRET = "fb-secret"
+            res = api.firebase_rules_sync("dryrun")
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["dry_run"])
+            self.assertEqual(res["root"][".read"], False)
+            self.assertEqual(res["root"][".write"], False)
+            self.assertEqual(res["root"]["codex"][".read"], False)
+        finally:
+            api.FIREBASE_SECRET = original
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
